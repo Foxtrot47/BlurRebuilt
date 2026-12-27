@@ -1227,3 +1227,10 @@ Did: added VulkanDraw (shaders, input layouts, state objects, pipeline cache, de
 Verified: 3719 of 3719 D3D11 shaders have a validated SPIR-V twin. vulkan_draw_reference: 30 scenes within 1/255 of Microsoft's D3D11 and 2 occlusion counts equal on an RX 7700 XT; all 4985 effects load through FX11; no validation errors or leaked references. vulkan_resource_reference still 162 of 162.
 Not verified: depth bias (D32_SFLOAT scales it by the depth's exponent, D24 does not, and the driver lacks VK_EXT_depth_bias_control); sampler border colours other than black and white; swap chain, HDR and the game itself.
 Next: DXGI swap chain and device creation on the layer, a build option, then the start screen. Pipelines are still created on the render thread and not saved to disk.
+
+## 2026-12-27 - session Claude vulkan-rt - T316 the game runs on Vulkan
+Did: added VulkanSwapChain (IDXGISwapChain3 on the layer), hooked it into PCD3D11GameDevice::CreateD3D11 behind BLUR_RENDERER=vulkan (D3D11 is the default and the fallback; CMake option BLUR_VULKAN), gave the HDR presenter's run-time shaders SPIR-V twins, and allowed 32 vertex slots. BLUR_VULKAN_DEBUG=1 turns on the validation layer. The exe needs the compile_spirv.py output beside it as `vulkan/`.
+Verified (clang-speed, RX 7700 XT, 2560x1440, SDR): start screen, career race tier 1 event 1 for 20 s, exit 0, no call the layer does not provide. Recorded the same stretch on both renderers: _work/run_dev/t316_d3d11_vs_vulkan.png (D3D11 above the bar).
+Open: one validation error, a pipeline that feeds R16G16_SINT (D3DDECLTYPE_SHORT2) to a float input at TEXCOORD1; its effect is not identified. The driver offers no scRGB surface while the display is in SDR, so the HDR path falls back to SDR and is not tested. D3D11 stayed at 60 fps with vsync="0" in the scripted run, so the renderers' speed is not compared yet.
+Not run on Vulkan: full race, split screen, resolution/MSAA changes, full screen, HDR display, online, Master build.
+Next: resolve the vertex format error, a fair timing run, then the cases above.

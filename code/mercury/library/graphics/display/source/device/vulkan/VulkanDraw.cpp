@@ -13,8 +13,11 @@ namespace Display { namespace Vulkan {
 namespace
 {
 typedef std::lock_guard<std::recursive_mutex> C_Lock;
+// Feeds inputs a layout leaves out. The engine binds slots from 0 up and its own
+// constant streams at 29 to 31 (D3D11InputLayout.cpp).
+const uint32_t ZeroSlot = 28;
 // compile_spirv.py: binding = b register, 32 + t register, 96 + s register.
-const uint32_t TextureShift = 32, SamplerShift = 96, ZeroSlot = 16, QuerySlots = 4096;
+const uint32_t TextureShift = 32, SamplerShift = 96, VertexSlots = 32, QuerySlots = 4096;
 
 // LOCATIONS in compile_spirv.py.
 bool SemanticLocation(const char* name, UINT index, uint32_t& location)
@@ -195,7 +198,7 @@ const S_Shader* C_LayerDevice::FindShader(const void* code, size_t bytes)
 {
     std::lock_guard<std::mutex> lock(m_ShaderLock);
     const auto name = m_ShaderNames.find(ShaderKey(code, bytes));
-    if (name == m_ShaderNames.end()) { fprintf(stderr, "vulkan layer: shader %016llx is not in the SPIR-V library\n", ShaderKey(code, bytes)); return nullptr; }
+    if (name == m_ShaderNames.end()) { Log("vulkan layer: shader %016llx is not in the SPIR-V library", ShaderKey(code, bytes)); return nullptr; }
     S_Shader*& shader = m_Shaders[name->second];
     if (shader) return shader;
     std::ifstream file(m_Library + "/spirv/" + name->second + ".spv", std::ios::binary);
@@ -236,13 +239,13 @@ HRESULT C_LayerDevice::CreateInputLayout(const D3D11_INPUT_ELEMENT_DESC* element
 {
     if (!elements || !layout) return E_INVALIDARG;
     C_LayerInputLayout* created = new C_LayerInputLayout(this);
-    UINT ends[16] = {};
+    UINT ends[VertexSlots] = {};
     for (UINT i = 0; i < count; ++i)
     {
         const D3D11_INPUT_ELEMENT_DESC& element = elements[i];
         const S_Format* format = FindFormat(element.Format); uint32_t location;
-        if (!format || element.InputSlot >= 16 || element.InstanceDataStepRate > 1 || !SemanticLocation(element.SemanticName, element.SemanticIndex, location))
-        { fprintf(stderr, "vulkan layer: vertex element %s%u format %d is not mapped\n", element.SemanticName, element.SemanticIndex, int(element.Format)); created->Release(); return E_INVALIDARG; }
+        if (!format || element.InputSlot >= VertexSlots || element.InstanceDataStepRate > 1 || !SemanticLocation(element.SemanticName, element.SemanticIndex, location))
+        { Log("vulkan layer: vertex element %s%u format %d is not mapped", element.SemanticName, element.SemanticIndex, int(element.Format)); created->Release(); return E_INVALIDARG; }
         const UINT align = std::min(4u, format->blockBytes);
         const UINT offset = element.AlignedByteOffset == D3D11_APPEND_ALIGNED_ELEMENT ? (ends[element.InputSlot] + align - 1) / align * align : element.AlignedByteOffset;
         ends[element.InputSlot] = offset + format->blockBytes;
@@ -327,7 +330,7 @@ VkPipeline C_LayerDevice::Pipeline(const S_PipelineKey& key, const S_Shader& ver
         if (input) for (const auto& item : input->m_Attributes) if (item.location == location) attribute = item;
         attributes.push_back(attribute); slots |= 1u << attribute.binding;
     }
-    for (uint32_t slot = 0; slot <= ZeroSlot; ++slot)
+    for (uint32_t slot = 0; slot < VertexSlots; ++slot)
         if (slots & (1u << slot)) streams.push_back({slot, 0, input && (input->m_InstanceSlots & (1u << slot)) ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX});
     VkPipelineVertexInputStateCreateInfo vertexInput = {VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
     vertexInput.vertexAttributeDescriptionCount = uint32_t(attributes.size()); vertexInput.pVertexAttributeDescriptions = attributes.data();
@@ -366,7 +369,7 @@ VkPipeline C_LayerDevice::Pipeline(const S_PipelineKey& key, const S_Shader& ver
     info.layout = ProgramLayout(vertex, pixel);
     VkPipeline pipeline = VK_NULL_HANDLE;
     const VkResult result = vkCreateGraphicsPipelines(m_Core.Device(), m_Core.PipelineCache(), 1, &info, nullptr, &pipeline);
-    if (result != VK_SUCCESS) fprintf(stderr, "vulkan layer: pipeline creation failed (%d)\n", int(result));
+    if (result != VK_SUCCESS) Log("vulkan layer: pipeline creation failed (%d)", int(result));
     m_Pipelines[key] = pipeline; // a failure is remembered, not retried every draw
     return pipeline;
 }
@@ -390,13 +393,13 @@ void C_LayerContext::IAGetInputLayout(ID3D11InputLayout** layout) { C_Lock lock(
 void C_LayerContext::IASetVertexBuffers(UINT start, UINT count, ID3D11Buffer* const* buffers, const UINT* strides, const UINT* offsets)
 {
     C_Lock lock(m_Lock);
-    for (UINT i = 0; i < count && start + i < 16; ++i) { m_VertexBuffers[start + i] = buffers[i]; m_Strides[start + i] = strides[i]; m_Offsets[start + i] = offsets[i]; }
+    for (UINT i = 0; i < count && start + i < VertexSlots; ++i) { m_VertexBuffers[start + i] = buffers[i]; m_Strides[start + i] = strides[i]; m_Offsets[start + i] = offsets[i]; }
 }
 void C_LayerContext::IAGetVertexBuffers(UINT start, UINT count, ID3D11Buffer** buffers, UINT* strides, UINT* offsets)
 {
     C_Lock lock(m_Lock);
     if (buffers) Fetch(m_VertexBuffers, start, count, buffers);
-    for (UINT i = 0; i < count && start + i < 16; ++i) { if (strides) strides[i] = m_Strides[start + i]; if (offsets) offsets[i] = m_Offsets[start + i]; }
+    for (UINT i = 0; i < count && start + i < VertexSlots; ++i) { if (strides) strides[i] = m_Strides[start + i]; if (offsets) offsets[i] = m_Offsets[start + i]; }
 }
 void C_LayerContext::IASetIndexBuffer(ID3D11Buffer* buffer, DXGI_FORMAT format, UINT offset) { C_Lock lock(m_Lock); m_IndexBuffer = buffer; m_IndexFormat = format; m_IndexOffset = offset; }
 void C_LayerContext::IAGetIndexBuffer(ID3D11Buffer** buffer, DXGI_FORMAT* format, UINT* offset)
@@ -642,10 +645,10 @@ bool C_LayerContext::PrepareDraw(VkCommandBuffer& commands)
         if (input) for (const auto& item : input->m_Attributes) if (item.location == location) slot = item.binding;
         slots |= 1u << slot;
     }
-    for (uint32_t slot = 0; slot <= ZeroSlot; ++slot)
+    for (uint32_t slot = 0; slot < VertexSlots; ++slot)
     {
         if (!(slots & (1u << slot))) continue;
-        C_LayerBuffer* buffer = slot < 16 ? static_cast<C_LayerBuffer*>(m_VertexBuffers[slot].Get()) : nullptr;
+        C_LayerBuffer* buffer = static_cast<C_LayerBuffer*>(m_VertexBuffers[slot].Get());
         const VkBuffer source = buffer ? buffer->Buffer() : m_Owner->NullBuffer(); const VkDeviceSize offset = buffer ? m_Offsets[slot] : 0, stride = buffer ? m_Strides[slot] : 0;
         vkCmdBindVertexBuffers2(commands, slot, 1, &source, &offset, nullptr, &stride);
         if (buffer) buffer->MarkUsed();

@@ -10,6 +10,7 @@
 #include <array>
 #include <atomic>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -230,6 +231,8 @@ public:
     void STDMETHODCALLTYPE ClearDepthStencilView(ID3D11DepthStencilView* view, UINT flags, FLOAT depth, UINT8 stencil) override;
     void STDMETHODCALLTYPE Flush() override;
 
+    bool Present(ID3D11Texture2D* buffer, bool vsync, bool linear);
+
     void STDMETHODCALLTYPE ClearState() override;
     void STDMETHODCALLTYPE IASetInputLayout(ID3D11InputLayout* layout) override;
     void STDMETHODCALLTYPE IAGetInputLayout(ID3D11InputLayout** layout) override;
@@ -306,7 +309,7 @@ private:
 
     C_Ref<ID3D11VertexShader> m_VertexShader; C_Ref<ID3D11PixelShader> m_PixelShader; C_Ref<ID3D11InputLayout> m_Layout;
     S_Stage m_Stages[2];
-    std::array<C_Ref<ID3D11Buffer>, 16> m_VertexBuffers; UINT m_Strides[16] = {}, m_Offsets[16] = {};
+    std::array<C_Ref<ID3D11Buffer>, 32> m_VertexBuffers; UINT m_Strides[32] = {}, m_Offsets[32] = {};
     C_Ref<ID3D11Buffer> m_IndexBuffer; DXGI_FORMAT m_IndexFormat = DXGI_FORMAT_UNKNOWN; UINT m_IndexOffset = 0;
     D3D11_PRIMITIVE_TOPOLOGY m_Topology = D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;
     std::array<C_Ref<ID3D11RenderTargetView>, 8> m_Targets; C_Ref<ID3D11DepthStencilView> m_DepthTarget;
@@ -321,6 +324,8 @@ class C_LayerDevice : public C_DeviceStubs
 public:
     // library is the output folder of compile_spirv.py.
     explicit C_LayerDevice(C_Core& core, const std::string& library = std::string());
+    C_LayerDevice(std::unique_ptr<C_Core> core, const std::string& library) : C_LayerDevice(*core, library) { m_OwnedCore = std::move(core); }
+    size_t ShaderCount() const { return m_ShaderNames.size(); }
     C_Core& Core() { return m_Core; }
     C_LayerContext& Context() { return m_Context; }
 
@@ -384,6 +389,7 @@ private:
     VkImage m_NullImages[2] = {}; VmaAllocation m_NullMemory[2] = {}; VkImageView m_NullViews[3] = {}; VkSampler m_NullSampler = VK_NULL_HANDLE; S_Buffer m_NullBuffer;
     std::mutex m_QueryLock; VkQueryPool m_QueryPools[2] = {}; std::vector<uint32_t> m_FreeQueries[2];
     HRESULT CreateView(const C_Texture& texture, VkImageViewType type, bool sampled, S_ViewRange& range);
+    std::unique_ptr<C_Core> m_OwnedCore; // first, so that it outlives the other members
     C_Core& m_Core;
     std::atomic<ULONG> m_References{1};
     C_PrivateData m_Private;

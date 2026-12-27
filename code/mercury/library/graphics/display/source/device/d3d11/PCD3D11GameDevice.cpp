@@ -11,6 +11,9 @@
 #include <vector>
 #include <string>
 #include "Display/Device/D3D11/D3D11HDROutput.h"
+#if BLUR_VULKAN
+#include "Display/Device/Vulkan/VulkanSwapChain.h"
+#endif
 #include <DirectXPackedVector.h> // [Blur2PC] recorder colour conversion
 #include <algorithm>
 #include <cmath>
@@ -242,6 +245,26 @@ void C_PCD3D11GameDevice::SetPresentParamsD3D11()
         m_d3dPresentParams.Flags=tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
     }
 }
+#if BLUR_VULKAN
+namespace {
+// [Blur2PC][Vulkan] BLUR_RENDERER=vulkan selects the Vulkan renderer; D3D11 is the default.
+bool VulkanRequested()
+{
+    char renderer[16] = {};
+    return GetEnvironmentVariableA("BLUR_RENDERER", renderer, sizeof(renderer)) && !_stricmp(renderer, "vulkan");
+}
+HRESULT CreateVulkan(const DXGI_SWAP_CHAIN_DESC& desc, IDXGISwapChain** chain, ID3D11Device** device)
+{
+    char library[MAX_PATH] = {}, debug[2] = {};
+    GetModuleFileNameA(nullptr, library, MAX_PATH);
+    if (char* name = strrchr(library, '\\')) *name = 0;
+    strcat_s(library, "\\vulkan");
+    GetEnvironmentVariableA("BLUR_VULKAN_DEBUG", debug, sizeof(debug));
+    const Vulkan::S_LayerOptions options = {library, debug[0] == '1', [](const char* text) { Blur2PCAutomation::LogF("%s", text); }};
+    return Vulkan::CreateDeviceAndSwapChain(options, desc, chain, device);
+}
+}
+#endif
 bool C_PCD3D11GameDevice::CreateD3D11()
 {
     // [Blur1PCDX11] The swap chain is always created windowed; full screen sets the display mode
@@ -262,8 +285,18 @@ bool C_PCD3D11GameDevice::CreateD3D11()
     const bool forceWarp = GetEnvironmentVariableA("BLUR_DX11_WARP", warpSetting, sizeof(warpSetting)) &&
         warpSetting[0] == '1';
     D3D_DRIVER_TYPE driver=(m_DeviceParams.m_UseREF || forceWarp) ? D3D_DRIVER_TYPE_WARP : D3D_DRIVER_TYPE_HARDWARE;
-    HRESULT hr=D3D11CreateDeviceAndSwapChain(nullptr,driver,nullptr,flags,features,4,D3D11_SDK_VERSION,
-        &m_d3dPresentParams,&m_pSwapChain,&m_pd3dDevice,&selected,&context);
+    HRESULT hr=E_FAIL;
+#if BLUR_VULKAN
+    if (VulkanRequested())
+    {
+        hr=CreateVulkan(m_d3dPresentParams,&m_pSwapChain,&m_pd3dDevice);
+        if (FAILED(hr)) LOGERROR(g_Log,"Vulkan renderer unavailable (0x%08x); using D3D11\n",(unsigned)hr);
+        else selected=D3D_FEATURE_LEVEL_11_0;
+    }
+#endif
+    if (FAILED(hr))
+        hr=D3D11CreateDeviceAndSwapChain(nullptr,driver,nullptr,flags,features,4,D3D11_SDK_VERSION,
+            &m_d3dPresentParams,&m_pSwapChain,&m_pd3dDevice,&selected,&context);
     if (FAILED(hr) && !g_legacySwapChain)
     {
         Blur2PCAutomation::LogF("DX11 flip-model swap chain failed %08x; using the blt model", static_cast<unsigned>(hr));

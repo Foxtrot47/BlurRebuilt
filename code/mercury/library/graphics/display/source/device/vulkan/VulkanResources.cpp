@@ -7,7 +7,7 @@
 
 namespace Display { namespace Vulkan {
 
-void ReportMissing(const char* method) { fprintf(stderr, "vulkan layer: %s is not provided\n", method); }
+void ReportMissing(const char* method) { Log("vulkan layer: %s is not provided", method); }
 
 namespace
 {
@@ -248,7 +248,7 @@ HRESULT C_Texture::CreateImage(C_LayerDevice* device, bool isVolume, VkExtent3D 
 {
     const bool depth = (bind & D3D11_BIND_DEPTH_STENCIL) != 0;
     format = FindFormat(wanted, depth);
-    if (!format) { fprintf(stderr, "vulkan layer: DXGI format %d is not mapped\n", int(wanted)); return E_INVALIDARG; }
+    if (!format) { Log("vulkan layer: DXGI format %d is not mapped", int(wanted)); return E_INVALIDARG; }
     dxgi = wanted; volume = isVolume; extent = size; levels = levelCount; layers = layerCount; samples = sampleCount;
     C_Core& core = device->Core();
     const S_Placement last = Place(Subresources() - 1);
@@ -500,6 +500,25 @@ void C_LayerContext::Flush()
     C_Lock lock(m_Lock);
     Commands(); // resources created since the last submit still need their setup
     m_Owner->Core().EndFrame();
+}
+
+bool C_LayerContext::Present(ID3D11Texture2D* buffer, bool vsync, bool linear)
+{
+    C_Lock lock(m_Lock);
+    C_Core& core = m_Owner->Core();
+    const VkCommandBuffer commands = Commands();
+    if (!commands) return false;
+    if (S_Image* image = core.AcquireBackBuffer(vsync, linear))
+    {
+        C_Texture& texture = *TextureOf(buffer);
+        texture.Transition(commands, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, 0, 1, 0, 1);
+        C_Core::Transition(commands, *image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        VkImageBlit region = {}; region.srcSubresource = region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        region.srcOffsets[1] = {int32_t(texture.extent.width), int32_t(texture.extent.height), 1}; region.dstOffsets[1] = {int32_t(image->extent.width), int32_t(image->extent.height), 1};
+        const bool same = texture.extent.width == image->extent.width && texture.extent.height == image->extent.height;
+        vkCmdBlitImage(commands, texture.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region, same ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
+    }
+    return core.EndFrame();
 }
 
 HRESULT C_LayerContext::Map(ID3D11Resource* resource, UINT subresource, D3D11_MAP mode, UINT flags, D3D11_MAPPED_SUBRESOURCE* mapped)

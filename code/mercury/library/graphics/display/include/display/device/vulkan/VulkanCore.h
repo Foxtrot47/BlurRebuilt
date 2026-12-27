@@ -14,6 +14,10 @@
 
 namespace Display { namespace Vulkan {
 
+// Diagnostics go to stderr, or to the game's log once it has set one.
+void SetLog(void (*log)(const char* text));
+void Log(const char* format, ...);
+
 struct S_Buffer { VkBuffer buffer = VK_NULL_HANDLE; VmaAllocation memory = nullptr; void* mapped = nullptr; VkDeviceSize size = 0; };
 struct S_Image
 {
@@ -47,7 +51,9 @@ public:
     VkCommandBuffer BeginFrame();
     bool EndFrame(); // submits, and presents if a swapchain image was acquired
     // Null when the window has no drawable area, such as while minimised.
-    S_Image* AcquireBackBuffer(bool vsync);
+    // linear: a float image in scRGB, for HDR displays.
+    S_Image* AcquireBackBuffer(bool vsync, bool linear = false);
+    bool SupportsLinearOutput() const;
     // Any thread: record work that runs before this frame's own commands.
     void Enqueue(std::function<void(VkCommandBuffer)> work);
     // Any thread: run once no submitted or recording frame can use the object.
@@ -81,7 +87,7 @@ private:
     };
     bool Fail(const char* what, VkResult result = VK_SUCCESS);
     bool CreateDevice();
-    bool CreateSwapchain(bool vsync);
+    bool CreateSwapchain(bool vsync, bool linear);
     void DestroySwapchain();
     static VKAPI_ATTR VkBool32 VKAPI_CALL OnMessage(VkDebugUtilsMessageSeverityFlagBitsEXT, VkDebugUtilsMessageTypeFlagsEXT,
         const VkDebugUtilsMessengerCallbackDataEXT*, void*);
@@ -99,7 +105,7 @@ private:
 
     HWND m_Window = nullptr; VkSurfaceKHR m_Surface = VK_NULL_HANDLE; VkSwapchainKHR m_Swapchain = VK_NULL_HANDLE;
     std::vector<S_Image> m_BackBuffers; std::vector<VkSemaphore> m_Rendered;
-    uint32_t m_BackBuffer = UINT32_MAX; bool m_Vsync = true, m_Rebuild = false;
+    uint32_t m_BackBuffer = UINT32_MAX; bool m_Vsync = true, m_Linear = false, m_ColourSpaces = false, m_Rebuild = false;
 
     bool m_RayTracing = false; unsigned m_ValidationErrors = 0; double m_GpuMilliseconds = 0;
     char m_Error[512] = {};

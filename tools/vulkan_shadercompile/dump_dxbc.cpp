@@ -2,6 +2,7 @@
 // its bytecode hash, resource registers and constant offsets, so that
 // compile_spirv.py can give the SPIR-V twin the same interface.
 // Usage: dump_dxbc <_work/build/gen> <out.txt>
+#include "Display/Device/D3D11/D3D11HDRShaders.h"
 #include "Display/Device/Vulkan/ShaderKey.h"
 #include <d3d11.h>
 #include <d3dcompiler.h>
@@ -84,6 +85,19 @@ int main(int argc, char** argv)
         const unsigned long long key = Display::Vulkan::ShaderKey(code.data(), code.size());
         fprintf(out, "builtin\t%s\t%016llx\n", fs::relative(item.path(), native).replace_extension().generic_string().c_str(), key);
         Reflect(out, key, code.data(), code.size());
+    }
+    // The game compiles its HDR presenter at run time (D3D11HDROutput.h). Same
+    // source, same call, same d3dcompiler, so the bytecode key is the same.
+    fs::create_directories(fs::path(argv[1]) / "vulkan" / "runtime");
+    for (int pixel = 0; pixel < 2; ++pixel)
+    {
+        ComPtr<ID3DBlob> code, errors; const char* entry = pixel ? "PS" : "VS";
+        if (FAILED(D3DCompile(Display::D3D11::HDRPresentShader, strlen(Display::D3D11::HDRPresentShader), "HDRPresent", nullptr, nullptr, entry, pixel ? "ps_4_0" : "vs_4_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors))) { ++failed; continue; }
+        const unsigned long long key = Display::Vulkan::ShaderKey(code->GetBufferPointer(), code->GetBufferSize());
+        const std::string name = std::string("HDRPresent.") + (pixel ? "ps" : "vs") + "." + entry;
+        fprintf(out, "runtime\t%s\t%016llx\n", name.c_str(), key);
+        Reflect(out, key, code->GetBufferPointer(), code->GetBufferSize());
+        std::ofstream(fs::path(argv[1]) / "vulkan" / "runtime" / (name + ".hlsl"), std::ios::binary) << Display::D3D11::HDRPresentShader;
     }
     fclose(out);
     printf("%u effects (%u failed), %u built-ins, %zu unique shaders\n", effects, failed, builtins, g_written.size());

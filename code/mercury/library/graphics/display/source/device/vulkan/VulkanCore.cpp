@@ -8,10 +8,19 @@
 #include <vk_mem_alloc.h>
 #include "Display/Device/Vulkan/VulkanCore.h"
 #include <algorithm>
+#include <cstdarg>
 #include <cstdio>
 #include <cstring>
 
 namespace Display { namespace Vulkan {
+
+static void (*g_Log)(const char*) = nullptr;
+void SetLog(void (*log)(const char*)) { g_Log = log; }
+void Log(const char* format, ...)
+{
+    char text[1024]; va_list arguments; va_start(arguments, format); vsnprintf(text, sizeof(text), format, arguments); va_end(arguments);
+    if (g_Log) g_Log(text); else fprintf(stderr, "%s\n", text);
+}
 
 namespace
 {
@@ -34,7 +43,7 @@ VkBool32 C_Core::OnMessage(VkDebugUtilsMessageSeverityFlagBitsEXT severity, VkDe
 {
     C_Core* core = static_cast<C_Core*>(user);
     if (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) ++core->m_ValidationErrors;
-    fprintf(stderr, "vulkan: %s\n", data->pMessage);
+    Log("vulkan: %s", data->pMessage);
     return VK_FALSE;
 }
 
@@ -45,7 +54,11 @@ bool C_Core::Initialise(HWND window, bool validation)
     if (volkGetInstanceVersion() < VK_API_VERSION_1_3) return Fail("Vulkan 1.3 is required");
 
     std::vector<const char*> extensions, layers;
-    if (window) { extensions.push_back(VK_KHR_SURFACE_EXTENSION_NAME); extensions.push_back(VK_KHR_WIN32_SURFACE_EXTENSION_NAME); }
+    if (window) { extensions.push_back(VK_KHR_SURFACE_EXTENSION_NAME); extensions.push_back(VK_KHR_WIN32_SURFACE_EXTENSION_NAME);
+        uint32_t count = 0; vkEnumerateInstanceExtensionProperties(nullptr, &count, nullptr);
+        std::vector<VkExtensionProperties> available(count); vkEnumerateInstanceExtensionProperties(nullptr, &count, available.data());
+        m_ColourSpaces = HasExtension(available, VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
+        if (m_ColourSpaces) extensions.push_back(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME); }
     if (validation) { extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME); layers.push_back("VK_LAYER_KHRONOS_validation"); }
     VkApplicationInfo application = {VK_STRUCTURE_TYPE_APPLICATION_INFO};
     application.pApplicationName = "Blur Rebuilt"; application.apiVersion = VK_API_VERSION_1_3;
@@ -304,7 +317,16 @@ bool C_Core::EndFrame()
     return true;
 }
 
-bool C_Core::CreateSwapchain(bool vsync)
+bool C_Core::SupportsLinearOutput() const
+{
+    if (!m_Surface || !m_ColourSpaces) return false;
+    uint32_t count = 0; vkGetPhysicalDeviceSurfaceFormatsKHR(m_Physical, m_Surface, &count, nullptr);
+    std::vector<VkSurfaceFormatKHR> formats(count); vkGetPhysicalDeviceSurfaceFormatsKHR(m_Physical, m_Surface, &count, formats.data());
+    for (const auto& item : formats) if (item.format == VK_FORMAT_R16G16B16A16_SFLOAT && item.colorSpace == VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT) return true;
+    return false;
+}
+
+bool C_Core::CreateSwapchain(bool vsync, bool linear)
 {
     vkDeviceWaitIdle(m_Device);
     VkSurfaceCapabilitiesKHR surface;
@@ -316,12 +338,14 @@ bool C_Core::CreateSwapchain(bool vsync)
     std::vector<VkSurfaceFormatKHR> formats(count);
     vkGetPhysicalDeviceSurfaceFormatsKHR(m_Physical, m_Surface, &count, formats.data());
     VkSurfaceFormatKHR format = formats[0];
-    for (const auto& item : formats) if (item.format == VK_FORMAT_B8G8R8A8_UNORM && item.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) format = item;
+    const VkFormat wantedFormat = linear ? VK_FORMAT_R16G16B16A16_SFLOAT : VK_FORMAT_B8G8R8A8_UNORM;
+    const VkColorSpaceKHR wantedSpace = linear ? VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT : VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+    for (const auto& item : formats) if (item.format == wantedFormat && item.colorSpace == wantedSpace) format = item;
     vkGetPhysicalDeviceSurfacePresentModesKHR(m_Physical, m_Surface, &count, nullptr);
     std::vector<VkPresentModeKHR> modes(count);
     vkGetPhysicalDeviceSurfacePresentModesKHR(m_Physical, m_Surface, &count, modes.data());
     VkPresentModeKHR mode = VK_PRESENT_MODE_FIFO_KHR;
-    if (!vsync) for (VkPresentModeKHR wanted : {VK_PRESENT_MODE_MAILBOX_KHR, VK_PRESENT_MODE_IMMEDIATE_KHR})
+    if (!vsync) for (VkPresentModeKHR wanted : {VK_PRESENT_MODE_MAILBOX_KHR, VK_PRESENT_MODE_IMMEDIATE_KHR} /* the last match wins: tearing, as D3D11 */)
         if (std::find(modes.begin(), modes.end(), wanted) != modes.end()) mode = wanted;
 
     VkSwapchainCreateInfoKHR info = {VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
@@ -335,7 +359,7 @@ bool C_Core::CreateSwapchain(bool vsync)
     result = vkCreateSwapchainKHR(m_Device, &info, nullptr, &swapchain);
     if (result != VK_SUCCESS) return Fail("vkCreateSwapchainKHR", result);
     DestroySwapchain();
-    m_Swapchain = swapchain; m_Vsync = vsync; m_Rebuild = false;
+    m_Swapchain = swapchain; m_Vsync = vsync; m_Linear = linear; m_Rebuild = false;
     vkGetSwapchainImagesKHR(m_Device, m_Swapchain, &count, nullptr);
     std::vector<VkImage> images(count);
     vkGetSwapchainImagesKHR(m_Device, m_Swapchain, &count, images.data());
@@ -361,13 +385,13 @@ void C_Core::DestroySwapchain()
     m_Swapchain = VK_NULL_HANDLE;
 }
 
-S_Image* C_Core::AcquireBackBuffer(bool vsync)
+S_Image* C_Core::AcquireBackBuffer(bool vsync, bool linear)
 {
     if (!m_Surface || !m_Recording) return nullptr;
     if (m_BackBuffer != UINT32_MAX) return &m_BackBuffers[m_BackBuffer];
     for (int attempt = 0; attempt < 2; ++attempt)
     {
-        if ((!m_Swapchain || m_Rebuild || m_Vsync != vsync) && !CreateSwapchain(vsync)) return nullptr;
+        if ((!m_Swapchain || m_Rebuild || m_Vsync != vsync || m_Linear != linear) && !CreateSwapchain(vsync, linear)) return nullptr;
         const VkResult result = vkAcquireNextImageKHR(m_Device, m_Swapchain, UINT64_MAX, m_Frames[m_Index].acquired, VK_NULL_HANDLE, &m_BackBuffer);
         if (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR)
         {

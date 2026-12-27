@@ -73,9 +73,9 @@ def assign_locations(module: bytes, stage: str) -> bytes:
     return struct.pack(f"<{len(kept)}I", *kept)
 
 
-def read_dxbc(path: Path) -> tuple[dict, dict, dict]:
+def read_dxbc(path: Path) -> tuple[dict, dict, dict, dict]:
     """Return shader interfaces, effect uses and built-ins listed by dump_dxbc."""
-    shaders, uses, builtins = {}, {}, {}
+    shaders, uses, builtins, runtime = {}, {}, {}, {}
     for line in path.read_text(encoding="utf-8").splitlines():
         kind, *field = line.split("\t")
         if kind == "shader":
@@ -88,7 +88,9 @@ def read_dxbc(path: Path) -> tuple[dict, dict, dict]:
             uses[field[0], field[1], int(field[2]), field[3]] = field[4]
         elif kind == "builtin":
             builtins[field[0]] = field[1]
-    return shaders, uses, builtins
+        elif kind == "runtime":
+            runtime[field[0]] = field[1]
+    return shaders, uses, builtins, runtime
 
 
 def match_interface(module: bytes, twin: dict) -> bytes:
@@ -147,7 +149,7 @@ def main() -> int:
     library.mkdir(parents=True, exist_ok=True)
     temporary = Path(tempfile.mkdtemp(dir=args.out))
 
-    shaders, uses, native = read_dxbc(args.dxbc)
+    shaders, uses, native, runtime = read_dxbc(args.dxbc)
     twins: dict[str, str] = {}  # program -> D3D11 shader
     index = {"effects": {}, "builtins": {}}
     programs: dict[str, tuple[str, str, str]] = {}  # hash -> stage, entry, HLSL
@@ -183,6 +185,11 @@ def main() -> int:
         name = path.relative_to(builtins).as_posix()[:-len(".dx11.hlsl")]
         stage = "ps" if path.name.lower().startswith("ps") else "vs"
         index["builtins"][name] = request(convert_builtin(path.read_text(encoding="utf-8"), stage), stage, "main", native[name])
+
+    # Shaders the game compiles itself are already plain HLSL: <name>.<stage>.<entry>.
+    for name, twin in runtime.items():
+        _, stage, entry = name.split(".")
+        request((args.gen / "vulkan" / "runtime" / f"{name}.hlsl").read_text(encoding="utf-8"), stage, entry, twin)
 
     def build(item):
         key, (stage, entry, text) = item

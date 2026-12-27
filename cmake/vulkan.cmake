@@ -1,4 +1,6 @@
-# [Blur2PC][Vulkan] Vulkan core and its probe. The game does not link it yet.
+# [Blur2PC][Vulkan] The Vulkan renderer and its tests. BLUR_VULKAN links it into
+# the game, which still starts on D3D11 unless BLUR_RENDERER=vulkan is set.
+option(BLUR_VULKAN "Build the Vulkan renderer into the game" ON)
 # The SDK supplies headers only; volk loads the driver at run time.
 set(BLUR_VULKAN_SDK "$ENV{VULKAN_SDK}" CACHE PATH "Vulkan SDK (headers, DXC, SPIR-V tools)")
 if(NOT EXISTS ${BLUR_VULKAN_SDK}/Include/vulkan/vulkan.h)
@@ -17,6 +19,7 @@ add_library(blur_vulkan STATIC
     ${_layer_gen}/D3D11Stubs.h
     ${BLUR_TOP}/code/mercury/library/graphics/display/source/device/vulkan/VulkanResources.cpp
     ${BLUR_TOP}/code/mercury/library/graphics/display/source/device/vulkan/VulkanDraw.cpp
+    ${BLUR_TOP}/code/mercury/library/graphics/display/source/device/vulkan/VulkanSwapChain.cpp
     ${BLUR_TOP}/code/mercury/library/graphics/display/source/device/vulkan/VulkanCore.cpp
     ${BLUR_TOP}/code/mercury/library/graphics/display/source/device/vulkan/VulkanFormats.cpp)
 target_include_directories(blur_vulkan PUBLIC ${_layer_gen}
@@ -24,6 +27,7 @@ target_include_directories(blur_vulkan PUBLIC ${_layer_gen}
     ${BLUR_TOP}/code/vendor/volk ${BLUR_TOP}/code/vendor/vma ${BLUR_VULKAN_SDK}/Include)
 target_compile_definitions(blur_vulkan PUBLIC VK_USE_PLATFORM_WIN32_KHR NOMINMAX)
 target_compile_features(blur_vulkan PRIVATE cxx_std_17)
+target_link_libraries(blur_vulkan PUBLIC dxgi dxguid)
 set_target_properties(blur_vulkan PROPERTIES FOLDER "vulkan")
 
 add_executable(vulkan_probe ${BLUR_TOP}/tools/vulkan_probe/main.cpp)
@@ -48,3 +52,8 @@ add_executable(vulkan_draw_reference ${BLUR_TOP}/tools/vulkan_layer/draw_referen
 target_compile_features(vulkan_draw_reference PRIVATE cxx_std_17)
 target_link_libraries(vulkan_draw_reference PRIVATE blur_vulkan blur_fx11 d3d11 d3dcompiler dxguid)
 set_target_properties(vulkan_draw_reference PROPERTIES FOLDER "vulkan")
+
+if(BLUR_VULKAN AND TARGET display_dx11_context_backend)
+    target_compile_definitions(display_dx11_context_backend PRIVATE BLUR_VULKAN=1)
+    target_link_libraries(Amax PRIVATE blur_vulkan)
+endif()
