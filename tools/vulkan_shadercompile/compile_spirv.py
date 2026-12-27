@@ -5,7 +5,8 @@ Outputs: spirv/<hash>.spv (identical programs stored once) and index.json.
 
 Fixed interface, shared with the Vulkan back end:
   descriptor set 0 = vertex stage, set 1 = pixel stage
-  binding = b register, 32 + t register, 96 + s register
+  binding = b register, 32 + t register, 96 + s register, taken by name from the
+    D3D11 twin that dump_dxbc.cpp reflected; constant offsets must agree
   varyings and vertex inputs: location from the HLSL semantic (LOCATIONS)
 """
 
@@ -28,6 +29,8 @@ LOCATIONS = {"TEXCOORD": (0, 16), "COLOR": (16, 4), "POSITION": (20, 2), "NORMAL
              "BINORMAL": (26, 2), "BLENDWEIGHT": (28, 1), "BLENDINDICES": (29, 1), "PSIZE": (30, 1), "FOG": (31, 1)}
 OP_DECORATE, OP_DECORATE_STRING, LOCATION, USER_SEMANTIC = 71, 5632, 30, 5635
 OP_EXTENSION, OP_MEMBER_DECORATE_STRING = 10, 5633
+OP_NAME, OP_MEMBER_NAME, OP_MEMBER_DECORATE, BINDING, OFFSET = 5, 6, 72, 33, 35
+OP_TYPE_IMAGE, OP_TYPE_SAMPLER, OP_TYPE_POINTER, OP_VARIABLE = 25, 26, 32, 59
 
 
 def location(semantic: str) -> int:
@@ -70,12 +73,73 @@ def assign_locations(module: bytes, stage: str) -> bytes:
     return struct.pack(f"<{len(kept)}I", *kept)
 
 
+def read_dxbc(path: Path) -> tuple[dict, dict, dict]:
+    """Return shader interfaces, effect uses and built-ins listed by dump_dxbc."""
+    shaders, uses, builtins = {}, {}, {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        kind, *field = line.split("\t")
+        if kind == "shader":
+            current = shaders[field[0]] = {"bind": {}, "const": {}}
+        elif kind == "bind":
+            current["bind"][field[0], field[3]] = int(field[1])
+        elif kind == "const":
+            current["const"][field[3]] = int(field[1])
+        elif kind == "use":
+            uses[field[0], field[1], int(field[2]), field[3]] = field[4]
+        elif kind == "builtin":
+            builtins[field[0]] = field[1]
+    return shaders, uses, builtins
+
+
+def match_interface(module: bytes, twin: dict) -> bytes:
+    """Give resources the twin's registers and check its constant offsets."""
+    words = list(struct.unpack(f"<{len(module) // 4}I", module))
+    names, members, bindings, offsets, position = {}, {}, {}, {}, 5
+    types, pointers, variables = {}, {}, {}
+    while position < len(words):
+        count, op = words[position] >> 16, words[position] & 0xFFFF
+        operands = words[position + 1:position + count]
+        text = lambda skip: struct.pack(f"<{len(operands) - skip}I", *operands[skip:]).split(b"\0")[0].decode()
+        if op == OP_NAME:
+            names[operands[0]] = text(1)
+        elif op == OP_MEMBER_NAME:
+            members[operands[0], operands[1]] = text(2)
+        elif op == OP_DECORATE and operands[1] == BINDING:
+            bindings[operands[0]] = position + 3
+        elif op == OP_MEMBER_DECORATE and operands[2] == OFFSET:
+            offsets[operands[0], operands[1]] = operands[3]
+        elif op in (OP_TYPE_IMAGE, OP_TYPE_SAMPLER):
+            types[operands[0]] = ("t", T_SHIFT) if op == OP_TYPE_IMAGE else ("s", S_SHIFT)
+        elif op == OP_TYPE_POINTER:
+            pointers[operands[0]] = operands[2]
+        elif op == OP_VARIABLE:
+            variables[operands[1]] = operands[0]
+        position += count
+    for variable, place in bindings.items():
+        name = names[variable]
+        kind, shift = types.get(pointers[variables[variable]], ("b", 0))
+        register = twin["bind"].get((kind, re.sub(r"__(tex|state)$", "", name)))
+        if register is None:
+            raise ValueError(f"{kind} resource '{name}' is not in the D3D11 shader")
+        words[place] = shift + register
+    for member, offset in offsets.items():
+        name = members.get(member, "")
+        if name in twin["const"] and twin["const"][name] != offset:
+            raise ValueError(f"constant '{name}' is at '{offset}', D3D11 has it at '{twin['const'][name]}'")
+    found = {members.get(member, "") for member in offsets}
+    missing = [name for name in twin["const"] if name not in found]
+    if missing:
+        raise ValueError(f"constant '{missing[0]}' is missing")
+    return struct.pack(f"<{len(words)}I", *words)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--gen", required=True, type=Path, help="_work/build/gen")
     parser.add_argument("--sdk", required=True, type=Path)
     parser.add_argument("--include", action="append", default=[], type=Path)
     parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--dxbc", required=True, type=Path, help="output of vulkan_dump_dxbc")
     parser.add_argument("--jobs", type=int, default=6)
     args = parser.parse_args()
     dxc, validator = (str(args.sdk / "Bin" / name) for name in ("dxc.exe", "spirv-val.exe"))
@@ -83,11 +147,14 @@ def main() -> int:
     library.mkdir(parents=True, exist_ok=True)
     temporary = Path(tempfile.mkdtemp(dir=args.out))
 
+    shaders, uses, native = read_dxbc(args.dxbc)
+    twins: dict[str, str] = {}  # program -> D3D11 shader
     index = {"effects": {}, "builtins": {}}
-    programs: dict[tuple[str, str, str], str] = {}  # (source hash, stage, entry) -> hlsl text
+    programs: dict[str, tuple[str, str, str]] = {}  # hash -> stage, entry, HLSL
 
-    def request(text: str, stage: str, entry: str) -> str:
-        key = hashlib.sha1(f"{stage}\0{entry}\0{text}".encode()).hexdigest()
+    def request(text: str, stage: str, entry: str, twin: str) -> str:
+        key = hashlib.sha1(f"{stage}\0{entry}\0{twin}\0{text}".encode()).hexdigest()
+        twins[key] = twin
         programs[key] = (stage, entry, text)
         return key
 
@@ -100,14 +167,22 @@ def main() -> int:
         except ValueError as error:
             failures.append((name, str(error)))
             continue
-        index["effects"][name] = [
-            {"technique": t, "pass": p, "vs": request(text, "vs", v) if v else None,
-             "ps": request(text, "ps", x) if x else None} for t, p, v, x in passes]
+        entries, order = [], {}
+        for technique, label, vertex, pixel in passes:
+            number = order[technique] = order.get(technique, -1) + 1
+            entry = {"technique": technique, "pass": label}
+            for stage, function in (("vs", vertex), ("ps", pixel)):
+                twin = uses.get((name.removesuffix(".retail"), technique, number, stage))
+                entry[stage] = request(text, stage, function, twin) if function and twin else None
+                if function and not twin:
+                    failures.append((f"{name} {technique} {number}", f"{stage} has no D3D11 twin"))
+            entries.append(entry)
+        index["effects"][name] = entries
     builtins = args.gen / "dx11_builtins"
     for path in sorted(builtins.rglob("*.dx11.hlsl")):
         name = path.relative_to(builtins).as_posix()[:-len(".dx11.hlsl")]
         stage = "ps" if path.name.lower().startswith("ps") else "vs"
-        index["builtins"][name] = request(convert_builtin(path.read_text(encoding="utf-8"), stage), stage, "main")
+        index["builtins"][name] = request(convert_builtin(path.read_text(encoding="utf-8"), stage), stage, "main", native[name])
 
     def build(item):
         key, (stage, entry, text) = item
@@ -125,7 +200,7 @@ def main() -> int:
         if result.returncode:
             return key, None, result.stderr
         try:
-            output.write_bytes(assign_locations(output.read_bytes(), stage))
+            output.write_bytes(match_interface(assign_locations(output.read_bytes(), stage), shaders[twins[key]]))
         except ValueError as error:
             return key, None, str(error)
         check = subprocess.run([validator, "--target-env", "vulkan1.3", "--scalar-block-layout", str(output)],
@@ -159,6 +234,13 @@ def main() -> int:
         for entry in entries:
             entry["vs"], entry["ps"] = modules.get(entry["vs"]), modules.get(entry["ps"])
     index["builtins"] = {name: modules[key] for name, key in index["builtins"].items()}
+    # The run-time lookup: D3D11 bytecode key -> SPIR-V module.
+    lookup: dict[str, str] = {}
+    for key, digest in modules.items():
+        if digest and lookup.setdefault(twins[key], digest) != digest:
+            index.setdefault("ambiguous", []).append([twins[key], lookup[twins[key]], digest])
+    (args.out / "shaders.txt").write_text("".join(f"{a} {b}\n" for a, b in sorted(lookup.items())), encoding="utf-8", newline="\n")
+    print(f"D3D11 shaders with a SPIR-V twin: {len(lookup)} of {len(shaders)}; more than one candidate: {len(index.get('ambiguous', []))}")
     (args.out / "index.json").write_text(json.dumps(index, indent=1), encoding="utf-8")
     for leftover in temporary.glob("*"):
         if not failures:

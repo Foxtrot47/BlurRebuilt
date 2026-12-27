@@ -36,6 +36,7 @@ public:
     const char* Name() const { return m_Properties.deviceName; }
     const char* Error() const { return m_Error; }
     unsigned ValidationErrors() const { return m_ValidationErrors; }
+    const VkPhysicalDeviceLimits& Limits() const { return m_Properties.limits; }
     VkDevice Device() const { return m_Device; }
     VkPhysicalDevice Physical() const { return m_Physical; }
     VkQueue ComputeQueue() const { return m_Compute; }

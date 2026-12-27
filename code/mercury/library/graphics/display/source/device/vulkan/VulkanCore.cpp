@@ -127,7 +127,7 @@ bool C_Core::CreateDevice()
     m_RayTracing = m_RayTracing && query.rayQuery && structure.accelerationStructure && v12.bufferDeviceAddress &&
         v12.descriptorIndexing && v12.runtimeDescriptorArray && v12.shaderSampledImageArrayNonUniformIndexing;
     if (m_RayTracing) extensions.insert(extensions.end(), std::begin(tracing), std::end(tracing));
-    if (!v13.dynamicRendering || !v13.synchronization2 || !v12.timelineSemaphore || !v12.scalarBlockLayout ||
+    if (!v13.dynamicRendering || !v13.synchronization2 || !v12.timelineSemaphore || !v12.hostQueryReset || !v12.scalarBlockLayout ||
         !v13.shaderDemoteToHelperInvocation ||
         !supported.features.samplerAnisotropy || !supported.features.textureCompressionBC)
         return Fail("The GPU lacks a required Vulkan feature");
@@ -141,7 +141,7 @@ bool C_Core::CreateDevice()
     v13.dynamicRendering = v13.synchronization2 = VK_TRUE;
     v13.shaderDemoteToHelperInvocation = VK_TRUE; // HLSL discard
     v12 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, &v13};
-    v12.timelineSemaphore = v12.scalarBlockLayout = VK_TRUE; v12.bufferDeviceAddress = address;
+    v12.timelineSemaphore = v12.scalarBlockLayout = v12.hostQueryReset = VK_TRUE; v12.bufferDeviceAddress = address;
     v12.runtimeDescriptorArray = runtime; v12.descriptorIndexing = indexing;
     v12.shaderSampledImageArrayNonUniformIndexing = nonUniform; v12.descriptorBindingPartiallyBound = partial;
     v12.descriptorBindingSampledImageUpdateAfterBind = update;
@@ -409,9 +409,9 @@ VkDescriptorSet C_Core::AllocateSet(VkDescriptorSetLayout layout)
         const bool fresh = frame.setPool == frame.sets.size();
         if (fresh)
         {
-            const VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 8192}, {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 16384}, {VK_DESCRIPTOR_TYPE_SAMPLER, 16384}};
+            const VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 8192}, {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 64}, {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 16384}, {VK_DESCRIPTOR_TYPE_SAMPLER, 16384}};
             VkDescriptorPoolCreateInfo info = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-            info.maxSets = 4096; info.poolSizeCount = 3; info.pPoolSizes = sizes;
+            info.maxSets = 4096; info.poolSizeCount = 4; info.pPoolSizes = sizes;
             VkDescriptorPool pool;
             const VkResult result = vkCreateDescriptorPool(m_Device, &info, nullptr, &pool);
             if (result != VK_SUCCESS) { Fail("vkCreateDescriptorPool", result); return VK_NULL_HANDLE; }

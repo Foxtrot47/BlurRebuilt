@@ -131,24 +131,25 @@ def convert(source: str) -> tuple[str, list[tuple[str, str, str, str]]]:
     def texture(match: re.Match[str]) -> str:
         kind = match[1].lower()
         kinds[match[2]] = inferred.get(match[2], "2D") if kind == "texture" else KIND[kind]
-        return f"{TEXTURE[kinds[match[2]]]} {match[2]};"
+        return ""
 
     source = re.sub(r"\b(texture(?:2D|3D|CUBE)?)\s+(\w+)\s*;", texture, source, flags=re.IGNORECASE)
-    samplers: dict[str, tuple[str, str]] = {}
+    samplers: dict[str, str] = {}
 
     def sampler(match: re.Match[str]) -> str:
         name = re.search(r"\btexture\s*=\s*[<(]?\s*(\w+)", match[2], re.IGNORECASE)
         if not name or name[1] not in kinds:
             raise ValueError(f"sampler {match[1]} has no known texture")
-        samplers[match[1]] = (kinds[name[1]], name[1])
-        return f"SamplerState {match[1]}__state;"
+        samplers[match[1]] = kinds[name[1]]
+        # fxc gives each sampler its own texture register, named after the sampler.
+        return f"{TEXTURE[kinds[name[1]]]} {match[1]}__tex; SamplerState {match[1]}__state;"
 
     source = re.sub(r"\bsampler(?:2D|3D|CUBE)?\s+(\w+)\s*=\s*sampler_state\s*\{([^{}]*)\}\s*;", sampler, source)
 
     source = _sampler_parameters(source)
     source = re.sub(r"\btex(2D|3D|CUBE)(lod|bias)?\s*\(", lambda m: f"BlurTex{m[1]}{m[2] or ''}(", source)
-    for name, (kind, tex) in samplers.items():
-        source = re.sub(r"\b" + name + r"\b", f"BlurMake{kind}({tex}, {name}__state)", source)
+    for name, kind in samplers.items():
+        source = re.sub(r"\b" + name + r"\b", f"BlurMake{kind}({name}__tex, {name}__state)", source)
     source = _legacy_semantics(source, {e[2] for e in entries if e[2]}, {e[3] for e in entries if e[3]})
     return PRELUDE + source, entries
 

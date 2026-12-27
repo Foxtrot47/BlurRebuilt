@@ -71,3 +71,9 @@ PR 9 remaining scope (2026-12-18, explicit user decision): after T276/T277 took 
 Status: accepted (user, 2026-12-27).
 
 The Vulkan renderer supplies the D3D11 calls the engine makes (about 60) from one layer, instead of a second copy of each `d3d11/` folder. Engine code and its fixes stay common to both renderers; D3D11-style names remain. Ray tracing does not go through the layer: it uses `VulkanCore` directly, with its own passes, bindless resources and async compute. Before the ray tracing stage starts, the Vulkan renderer must be no slower than D3D11 in the same race (about 3 ms GPU and 3 ms render CPU at 2560x1440 on an RX 7700 XT).
+
+## T316: keep FX11 on the Vulkan renderer (2026-12-27)
+
+Status: proposed.
+
+The FX11 effect library stays instead of being replaced. It only needs an ID3D11Device, and `compile_spirv.py` gives each SPIR-V shader the registers of its D3D11 twin and rejects any difference in constant offsets. The layer finds the SPIR-V module by a hash of the D3D11 bytecode (`shaders.txt`), so the D3D11 effect files remain a run-time input of both renderers.

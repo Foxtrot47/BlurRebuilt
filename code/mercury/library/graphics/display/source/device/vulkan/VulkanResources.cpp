@@ -490,6 +490,7 @@ void C_LayerContext::GetDevice(ID3D11Device** device) { m_Owner->AddRef(); *devi
 
 VkCommandBuffer C_LayerContext::Commands()
 {
+    EndPass();
     const VkCommandBuffer commands = m_Owner->Core().Commands();
     return commands ? commands : m_Owner->Core().BeginFrame();
 }

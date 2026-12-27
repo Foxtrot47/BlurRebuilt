@@ -16,6 +16,7 @@ add_custom_command(OUTPUT ${_layer_gen}/D3D11Stubs.h
 add_library(blur_vulkan STATIC
     ${_layer_gen}/D3D11Stubs.h
     ${BLUR_TOP}/code/mercury/library/graphics/display/source/device/vulkan/VulkanResources.cpp
+    ${BLUR_TOP}/code/mercury/library/graphics/display/source/device/vulkan/VulkanDraw.cpp
     ${BLUR_TOP}/code/mercury/library/graphics/display/source/device/vulkan/VulkanCore.cpp
     ${BLUR_TOP}/code/mercury/library/graphics/display/source/device/vulkan/VulkanFormats.cpp)
 target_include_directories(blur_vulkan PUBLIC ${_layer_gen}
@@ -35,3 +36,15 @@ add_executable(vulkan_resource_reference ${BLUR_TOP}/tools/vulkan_layer/resource
 target_compile_features(vulkan_resource_reference PRIVATE cxx_std_17)
 target_link_libraries(vulkan_resource_reference PRIVATE blur_vulkan d3d11 dxguid)
 set_target_properties(vulkan_resource_reference PROPERTIES FOLDER "vulkan")
+
+add_executable(vulkan_dump_dxbc ${BLUR_TOP}/tools/vulkan_shadercompile/dump_dxbc.cpp)
+target_compile_features(vulkan_dump_dxbc PRIVATE cxx_std_17)
+target_include_directories(vulkan_dump_dxbc PRIVATE ${BLUR_TOP}/code/mercury/library/graphics/display/include)
+target_link_libraries(vulkan_dump_dxbc PRIVATE blur_fx11 d3d11 d3dcompiler dxguid)
+set_target_properties(vulkan_dump_dxbc PROPERTIES FOLDER "vulkan")
+
+# Same scenes on D3D11 and on the layer, compared pixel by pixel.
+add_executable(vulkan_draw_reference ${BLUR_TOP}/tools/vulkan_layer/draw_reference.cpp)
+target_compile_features(vulkan_draw_reference PRIVATE cxx_std_17)
+target_link_libraries(vulkan_draw_reference PRIVATE blur_vulkan blur_fx11 d3d11 d3dcompiler dxguid)
+set_target_properties(vulkan_draw_reference PROPERTIES FOLDER "vulkan")

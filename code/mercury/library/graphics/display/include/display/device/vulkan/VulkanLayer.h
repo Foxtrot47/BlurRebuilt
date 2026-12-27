@@ -7,14 +7,19 @@
 #include "Display/Device/Vulkan/VulkanCore.h"
 #include "Display/Device/Vulkan/VulkanFormats.h"
 #include "D3D11Stubs.h"
+#include <array>
 #include <atomic>
 #include <cstring>
 #include <mutex>
+#include <string>
+#include <unordered_map>
 #include <vector>
+#include <wrl/client.h>
 
 namespace Display { namespace Vulkan {
 
 class C_LayerDevice;
+void ReportMissing(const char* method);
 
 class C_PrivateData
 {
@@ -141,6 +146,66 @@ typedef C_LayerView<ID3D11ShaderResourceView, D3D11_SHADER_RESOURCE_VIEW_DESC> C
 typedef C_LayerView<ID3D11RenderTargetView, D3D11_RENDER_TARGET_VIEW_DESC> C_LayerTargetView;
 typedef C_LayerView<ID3D11DepthStencilView, D3D11_DEPTH_STENCIL_VIEW_DESC> C_LayerDepthView;
 
+// An immutable state object: the description is all the pipeline needs.
+template<class I, class T_Desc> class C_LayerState : public C_Child<I>
+{
+public:
+    C_LayerState(C_LayerDevice* device, const T_Desc& desc) : C_Child<I>(device), m_Desc(desc) {}
+    void STDMETHODCALLTYPE GetDesc(T_Desc* desc) override { *desc = m_Desc; }
+    const T_Desc m_Desc;
+};
+typedef C_LayerState<ID3D11BlendState, D3D11_BLEND_DESC> C_LayerBlend;
+typedef C_LayerState<ID3D11DepthStencilState, D3D11_DEPTH_STENCIL_DESC> C_LayerDepth;
+typedef C_LayerState<ID3D11RasterizerState, D3D11_RASTERIZER_DESC> C_LayerRaster;
+class C_LayerSampler : public C_LayerState<ID3D11SamplerState, D3D11_SAMPLER_DESC>
+{
+public:
+    using C_LayerState::C_LayerState;
+    VkSampler m_Sampler = VK_NULL_HANDLE;
+private:
+    ~C_LayerSampler() override;
+};
+
+// One SPIR-V module and its interface, shared by every D3D11 shader object with
+// the same bytecode. Lives as long as the device.
+struct S_Shader
+{
+    struct S_Binding { uint32_t binding; VkDescriptorType type; VkImageViewType view; };
+    VkShaderModule module = VK_NULL_HANDLE; std::string entry;
+    std::vector<S_Binding> bindings;
+    std::vector<uint32_t> inputs; // vertex input locations
+    VkDescriptorSetLayout layout = VK_NULL_HANDLE;
+    uint32_t id = 0;
+};
+template<class I> class C_LayerShader : public C_Child<I>
+{
+public:
+    C_LayerShader(C_LayerDevice* device, const S_Shader* shader) : C_Child<I>(device), m_Shader(shader) {}
+    const S_Shader* const m_Shader;
+};
+typedef C_LayerShader<ID3D11VertexShader> C_LayerVertexShader;
+typedef C_LayerShader<ID3D11PixelShader> C_LayerPixelShader;
+
+class C_LayerInputLayout : public C_Child<ID3D11InputLayout>
+{
+public:
+    explicit C_LayerInputLayout(C_LayerDevice* device);
+    std::vector<VkVertexInputAttributeDescription> m_Attributes; uint32_t m_InstanceSlots = 0;
+    const uint32_t m_Id;
+};
+
+class C_LayerQuery : public C_Child<ID3D11Query, ID3D11Asynchronous>
+{
+public:
+    C_LayerQuery(C_LayerDevice* device, const D3D11_QUERY_DESC& desc) : C_Child(device), m_Desc(desc) {}
+    UINT STDMETHODCALLTYPE GetDataSize() override;
+    void STDMETHODCALLTYPE GetDesc(D3D11_QUERY_DESC* desc) override { *desc = m_Desc; }
+    const D3D11_QUERY_DESC m_Desc;
+    uint32_t m_Slot = UINT32_MAX; uint64_t m_Value = 0; bool m_Active = false;
+private:
+    ~C_LayerQuery() override;
+};
+
 class C_LayerContext : public C_ContextStubs
 {
 public:
@@ -165,17 +230,97 @@ public:
     void STDMETHODCALLTYPE ClearDepthStencilView(ID3D11DepthStencilView* view, UINT flags, FLOAT depth, UINT8 stencil) override;
     void STDMETHODCALLTYPE Flush() override;
 
+    void STDMETHODCALLTYPE ClearState() override;
+    void STDMETHODCALLTYPE IASetInputLayout(ID3D11InputLayout* layout) override;
+    void STDMETHODCALLTYPE IAGetInputLayout(ID3D11InputLayout** layout) override;
+    void STDMETHODCALLTYPE IASetVertexBuffers(UINT start, UINT count, ID3D11Buffer* const* buffers, const UINT* strides, const UINT* offsets) override;
+    void STDMETHODCALLTYPE IAGetVertexBuffers(UINT start, UINT count, ID3D11Buffer** buffers, UINT* strides, UINT* offsets) override;
+    void STDMETHODCALLTYPE IASetIndexBuffer(ID3D11Buffer* buffer, DXGI_FORMAT format, UINT offset) override;
+    void STDMETHODCALLTYPE IAGetIndexBuffer(ID3D11Buffer** buffer, DXGI_FORMAT* format, UINT* offset) override;
+    void STDMETHODCALLTYPE IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY topology) override { C_Guard lock(m_Lock); m_Topology = topology; }
+    void STDMETHODCALLTYPE IAGetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY* topology) override { C_Guard lock(m_Lock); *topology = m_Topology; }
+    void STDMETHODCALLTYPE VSSetShader(ID3D11VertexShader* shader, ID3D11ClassInstance* const*, UINT) override { C_Guard lock(m_Lock); m_VertexShader = shader; m_Stages[0].setsDirty = true; }
+    void STDMETHODCALLTYPE PSSetShader(ID3D11PixelShader* shader, ID3D11ClassInstance* const*, UINT) override { C_Guard lock(m_Lock); m_PixelShader = shader; m_Stages[1].setsDirty = true; }
+    void STDMETHODCALLTYPE VSGetShader(ID3D11VertexShader** shader, ID3D11ClassInstance**, UINT*) override { C_Guard lock(m_Lock); m_VertexShader.CopyTo(shader); }
+    void STDMETHODCALLTYPE PSGetShader(ID3D11PixelShader** shader, ID3D11ClassInstance**, UINT*) override { C_Guard lock(m_Lock); m_PixelShader.CopyTo(shader); }
+    // The engine has no other stages; clearing them is a no-op.
+    void STDMETHODCALLTYPE GSSetShader(ID3D11GeometryShader* shader, ID3D11ClassInstance* const*, UINT) override { if (shader) ReportMissing("GSSetShader"); }
+    void STDMETHODCALLTYPE GSGetShader(ID3D11GeometryShader** shader, ID3D11ClassInstance**, UINT*) override { *shader = nullptr; }
+#define BLUR_STAGE(Prefix, stage) \
+    void STDMETHODCALLTYPE Prefix##SetShaderResources(UINT start, UINT count, ID3D11ShaderResourceView* const* views) override { SetViews(m_Stages[stage], start, count, views); } \
+    void STDMETHODCALLTYPE Prefix##GetShaderResources(UINT start, UINT count, ID3D11ShaderResourceView** views) override { C_Guard lock(m_Lock); Fetch(m_Stages[stage].views, start, count, views); } \
+    void STDMETHODCALLTYPE Prefix##SetSamplers(UINT start, UINT count, ID3D11SamplerState* const* samplers) override { C_Guard lock(m_Lock); Store(m_Stages[stage], m_Stages[stage].samplers, start, count, samplers); } \
+    void STDMETHODCALLTYPE Prefix##GetSamplers(UINT start, UINT count, ID3D11SamplerState** samplers) override { C_Guard lock(m_Lock); Fetch(m_Stages[stage].samplers, start, count, samplers); } \
+    void STDMETHODCALLTYPE Prefix##SetConstantBuffers(UINT start, UINT count, ID3D11Buffer* const* buffers) override { C_Guard lock(m_Lock); Store(m_Stages[stage], m_Stages[stage].constants, start, count, buffers); } \
+    void STDMETHODCALLTYPE Prefix##GetConstantBuffers(UINT start, UINT count, ID3D11Buffer** buffers) override { C_Guard lock(m_Lock); Fetch(m_Stages[stage].constants, start, count, buffers); }
+    BLUR_STAGE(VS, 0)
+    BLUR_STAGE(PS, 1)
+#undef BLUR_STAGE
+    void STDMETHODCALLTYPE OMSetRenderTargets(UINT count, ID3D11RenderTargetView* const* targets, ID3D11DepthStencilView* depth) override;
+    void STDMETHODCALLTYPE OMGetRenderTargets(UINT count, ID3D11RenderTargetView** targets, ID3D11DepthStencilView** depth) override;
+    void STDMETHODCALLTYPE OMSetBlendState(ID3D11BlendState* state, const FLOAT factor[4], UINT mask) override;
+    void STDMETHODCALLTYPE OMGetBlendState(ID3D11BlendState** state, FLOAT factor[4], UINT* mask) override;
+    void STDMETHODCALLTYPE OMSetDepthStencilState(ID3D11DepthStencilState* state, UINT reference) override { C_Guard lock(m_Lock); m_Depth = state; m_StencilReference = reference; }
+    void STDMETHODCALLTYPE OMGetDepthStencilState(ID3D11DepthStencilState** state, UINT* reference) override { C_Guard lock(m_Lock); if (state) m_Depth.CopyTo(state); if (reference) *reference = m_StencilReference; }
+    void STDMETHODCALLTYPE RSSetState(ID3D11RasterizerState* state) override { C_Guard lock(m_Lock); m_Raster = state; }
+    void STDMETHODCALLTYPE RSGetState(ID3D11RasterizerState** state) override { C_Guard lock(m_Lock); m_Raster.CopyTo(state); }
+    void STDMETHODCALLTYPE RSSetViewports(UINT count, const D3D11_VIEWPORT* viewports) override;
+    void STDMETHODCALLTYPE RSGetViewports(UINT* count, D3D11_VIEWPORT* viewports) override;
+    void STDMETHODCALLTYPE RSSetScissorRects(UINT count, const D3D11_RECT* rects) override { C_Guard lock(m_Lock); if (count) m_Scissor = rects[0]; }
+    void STDMETHODCALLTYPE Draw(UINT vertices, UINT start) override;
+    void STDMETHODCALLTYPE DrawIndexed(UINT indices, UINT start, INT base) override;
+    void STDMETHODCALLTYPE Begin(ID3D11Asynchronous* query) override;
+    void STDMETHODCALLTYPE End(ID3D11Asynchronous* query) override;
+    HRESULT STDMETHODCALLTYPE GetData(ID3D11Asynchronous* query, void* data, UINT bytes, UINT flags) override;
+
 private:
-    VkCommandBuffer Commands(); // starts a frame when none is recording
+    typedef std::lock_guard<std::recursive_mutex> C_Guard;
+    template<class T> using C_Ref = Microsoft::WRL::ComPtr<T>;
+    struct S_Stage
+    {
+        std::array<C_Ref<ID3D11ShaderResourceView>, 16> views;
+        std::array<C_Ref<ID3D11SamplerState>, 16> samplers;
+        std::array<C_Ref<ID3D11Buffer>, 14> constants;
+        // The set is rebuilt when a binding changes, not when constants do:
+        // those only move the dynamic offsets.
+        bool setsDirty = true; uint64_t setValue = 0; VkDescriptorSet set = VK_NULL_HANDLE;
+        const S_Shader* setShader = nullptr; std::array<VkBuffer, 14> setBuffers = {};
+    };
+    template<class T, size_t N> static void Fetch(const std::array<C_Ref<T>, N>& from, UINT start, UINT count, T** to)
+    { for (UINT i = 0; i < count; ++i) { to[i] = nullptr; if (start + i < N) from[start + i].CopyTo(&to[i]); } }
+    template<class T, size_t N> static void Store(S_Stage& stage, std::array<C_Ref<T>, N>& to, UINT start, UINT count, T* const* from)
+    {
+        for (UINT i = 0; i < count && start + i < N; ++i)
+            if (to[start + i].Get() != (from ? from[i] : nullptr)) { to[start + i] = from ? from[i] : nullptr; stage.setsDirty = true; }
+    }
+    void SetViews(S_Stage& stage, UINT start, UINT count, ID3D11ShaderResourceView* const* views);
+    bool IsTarget(const C_Texture* texture) const;
+    void EndPass();
+    bool PrepareDraw(VkCommandBuffer& commands);
+    bool BindStage(VkCommandBuffer commands, VkPipelineLayout layout, UINT index, const S_Shader& shader);
+
+    VkCommandBuffer Commands(); // starts a frame when none is recording; ends any render pass
     C_LayerDevice* const m_Owner;
     C_PrivateData m_Private;
     std::recursive_mutex m_Lock; // the engine enables ID3D11Multithread protection
+
+    C_Ref<ID3D11VertexShader> m_VertexShader; C_Ref<ID3D11PixelShader> m_PixelShader; C_Ref<ID3D11InputLayout> m_Layout;
+    S_Stage m_Stages[2];
+    std::array<C_Ref<ID3D11Buffer>, 16> m_VertexBuffers; UINT m_Strides[16] = {}, m_Offsets[16] = {};
+    C_Ref<ID3D11Buffer> m_IndexBuffer; DXGI_FORMAT m_IndexFormat = DXGI_FORMAT_UNKNOWN; UINT m_IndexOffset = 0;
+    D3D11_PRIMITIVE_TOPOLOGY m_Topology = D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;
+    std::array<C_Ref<ID3D11RenderTargetView>, 8> m_Targets; C_Ref<ID3D11DepthStencilView> m_DepthTarget;
+    C_Ref<ID3D11BlendState> m_Blend; C_Ref<ID3D11DepthStencilState> m_Depth; C_Ref<ID3D11RasterizerState> m_Raster;
+    float m_BlendFactor[4] = {1, 1, 1, 1}; UINT m_SampleMask = ~0u, m_StencilReference = 0;
+    std::vector<D3D11_VIEWPORT> m_Viewports; D3D11_RECT m_Scissor = {};
+    bool m_InPass = false;
 };
 
 class C_LayerDevice : public C_DeviceStubs
 {
 public:
-    explicit C_LayerDevice(C_Core& core) : m_Core(core), m_Context(this) {}
+    // library is the output folder of compile_spirv.py.
+    explicit C_LayerDevice(C_Core& core, const std::string& library = std::string());
     C_Core& Core() { return m_Core; }
     C_LayerContext& Context() { return m_Context; }
 
@@ -196,8 +341,48 @@ public:
     HRESULT STDMETHODCALLTYPE CreateRenderTargetView(ID3D11Resource* resource, const D3D11_RENDER_TARGET_VIEW_DESC* desc, ID3D11RenderTargetView** view) override;
     HRESULT STDMETHODCALLTYPE CreateDepthStencilView(ID3D11Resource* resource, const D3D11_DEPTH_STENCIL_VIEW_DESC* desc, ID3D11DepthStencilView** view) override;
 
+    HRESULT STDMETHODCALLTYPE CreateVertexShader(const void* code, SIZE_T bytes, ID3D11ClassLinkage*, ID3D11VertexShader** shader) override;
+    HRESULT STDMETHODCALLTYPE CreatePixelShader(const void* code, SIZE_T bytes, ID3D11ClassLinkage*, ID3D11PixelShader** shader) override;
+    HRESULT STDMETHODCALLTYPE CreateClassLinkage(ID3D11ClassLinkage** linkage) override;
+    HRESULT STDMETHODCALLTYPE CreateInputLayout(const D3D11_INPUT_ELEMENT_DESC* elements, UINT count, const void* code, SIZE_T bytes, ID3D11InputLayout** layout) override;
+    HRESULT STDMETHODCALLTYPE CreateBlendState(const D3D11_BLEND_DESC* desc, ID3D11BlendState** state) override;
+    HRESULT STDMETHODCALLTYPE CreateDepthStencilState(const D3D11_DEPTH_STENCIL_DESC* desc, ID3D11DepthStencilState** state) override;
+    HRESULT STDMETHODCALLTYPE CreateRasterizerState(const D3D11_RASTERIZER_DESC* desc, ID3D11RasterizerState** state) override;
+    HRESULT STDMETHODCALLTYPE CreateSamplerState(const D3D11_SAMPLER_DESC* desc, ID3D11SamplerState** state) override;
+    HRESULT STDMETHODCALLTYPE CreateQuery(const D3D11_QUERY_DESC* desc, ID3D11Query** query) override;
+    HRESULT STDMETHODCALLTYPE CheckMultisampleQualityLevels(DXGI_FORMAT format, UINT samples, UINT* levels) override;
+
+    // Everything a draw needs that is not dynamic state.
+    struct S_PipelineKey
+    {
+        uint32_t vertex, pixel, layout, mask;
+        VkFormat colours[8], depth; uint32_t samples, topologyClass;
+        D3D11_BLEND_DESC blend; uint32_t fill, clip; float biasClamp;
+        bool operator==(const S_PipelineKey& other) const { return !memcmp(this, &other, sizeof(other)); }
+    };
+    VkPipeline Pipeline(const S_PipelineKey& key, const S_Shader& vertex, const S_Shader* pixel, const C_LayerInputLayout* input);
+    VkPipelineLayout ProgramLayout(const S_Shader& vertex, const S_Shader* pixel);
+    size_t PipelineCount() const { return m_Pipelines.size(); }
+
+    // Stand-ins for unbound slots, which D3D11 reads as zero.
+    VkImageView NullView(VkImageViewType type) const { return type == VK_IMAGE_VIEW_TYPE_3D ? m_NullViews[2] : type == VK_IMAGE_VIEW_TYPE_CUBE ? m_NullViews[1] : m_NullViews[0]; }
+    VkSampler NullSampler() const { return m_NullSampler; }
+    VkBuffer NullBuffer() const { return m_NullBuffer.buffer; }
+    VkQueryPool QueryPool(bool timestamp) const { return m_QueryPools[timestamp]; }
+    uint32_t TakeQuery(bool timestamp);
+    void ReturnQuery(bool timestamp, uint32_t slot);
+
 private:
-    virtual ~C_LayerDevice() {}
+    virtual ~C_LayerDevice();
+    bool CreateNullObjects();
+    const S_Shader* FindShader(const void* code, size_t bytes);
+    struct S_KeyHash { size_t operator()(const S_PipelineKey& key) const; };
+    std::string m_Library; std::mutex m_ShaderLock;
+    std::unordered_map<unsigned long long, std::string> m_ShaderNames; std::unordered_map<std::string, S_Shader*> m_Shaders;
+    std::unordered_map<S_PipelineKey, VkPipeline, S_KeyHash> m_Pipelines; std::unordered_map<uint64_t, VkPipelineLayout> m_Layouts;
+    VkDescriptorSetLayout m_EmptyLayout = VK_NULL_HANDLE;
+    VkImage m_NullImages[2] = {}; VmaAllocation m_NullMemory[2] = {}; VkImageView m_NullViews[3] = {}; VkSampler m_NullSampler = VK_NULL_HANDLE; S_Buffer m_NullBuffer;
+    std::mutex m_QueryLock; VkQueryPool m_QueryPools[2] = {}; std::vector<uint32_t> m_FreeQueries[2];
     HRESULT CreateView(const C_Texture& texture, VkImageViewType type, bool sampled, S_ViewRange& range);
     C_Core& m_Core;
     std::atomic<ULONG> m_References{1};

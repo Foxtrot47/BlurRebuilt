@@ -1221,3 +1221,9 @@ Did: VulkanCore accepts uploads and releases from any thread; added VulkanFormat
 Verified: vulkan_resource_reference runs the same calls on Microsoft's D3D11 and on the layer: 162 comparisons equal, no validation errors, no leaked references. It fails when discard renaming or the sRGB clear is broken on purpose.
 Blocked: none. Not covered: depth readback (staging depth copies), multisample resolve, depth clears.
 Next: state objects, shaders, input layouts, pipeline cache and draws; then the effect runtime.
+
+## 2026-12-27 - session Claude vulkan-rt - T316 drawing half of the layer
+Did: added VulkanDraw (shaders, input layouts, state objects, pipeline cache, descriptor sets, draws, queries), vulkan_dump_dxbc (interfaces of all D3D11 shaders) and interface matching in compile_spirv.py. Vertex and pixel stages, up to 8 targets, one viewport.
+Verified: 3719 of 3719 D3D11 shaders have a validated SPIR-V twin. vulkan_draw_reference: 30 scenes within 1/255 of Microsoft's D3D11 and 2 occlusion counts equal on an RX 7700 XT; all 4985 effects load through FX11; no validation errors or leaked references. vulkan_resource_reference still 162 of 162.
+Not verified: depth bias (D32_SFLOAT scales it by the depth's exponent, D24 does not, and the driver lacks VK_EXT_depth_bias_control); sampler border colours other than black and white; swap chain, HDR and the game itself.
+Next: DXGI swap chain and device creation on the layer, a build option, then the start screen. Pipelines are still created on the render thread and not saved to disk.
