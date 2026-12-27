@@ -5,12 +5,23 @@ if(NOT EXISTS ${BLUR_VULKAN_SDK}/Include/vulkan/vulkan.h)
     message(STATUS "Vulkan SDK not found (BLUR_VULKAN_SDK); Vulkan targets are skipped")
     return()
 endif()
+get_filename_component(_blur_um "${BLUR_FXC_EXE}" DIRECTORY)                 # .../10/bin/<version>/x86
+get_filename_component(_blur_um "${_blur_um}" DIRECTORY)
+get_filename_component(_blur_sdk "${_blur_um}" NAME)
+get_filename_component(_blur_um "${_blur_um}/../../Include/${_blur_sdk}/um" ABSOLUTE)
+set(_layer_gen ${CMAKE_BINARY_DIR}/vulkan_layer)
+add_custom_command(OUTPUT ${_layer_gen}/D3D11Stubs.h
+    COMMAND ${Python3_EXECUTABLE} ${BLUR_TOP}/tools/vulkan_layer/gen_stubs.py --header ${_blur_um}/d3d11.h --out ${_layer_gen}/D3D11Stubs.h
+    DEPENDS ${BLUR_TOP}/tools/vulkan_layer/gen_stubs.py VERBATIM)
 add_library(blur_vulkan STATIC
-    ${BLUR_TOP}/code/mercury/library/graphics/display/source/device/vulkan/VulkanCore.cpp)
-target_include_directories(blur_vulkan PUBLIC
+    ${_layer_gen}/D3D11Stubs.h
+    ${BLUR_TOP}/code/mercury/library/graphics/display/source/device/vulkan/VulkanResources.cpp
+    ${BLUR_TOP}/code/mercury/library/graphics/display/source/device/vulkan/VulkanCore.cpp
+    ${BLUR_TOP}/code/mercury/library/graphics/display/source/device/vulkan/VulkanFormats.cpp)
+target_include_directories(blur_vulkan PUBLIC ${_layer_gen}
     ${BLUR_TOP}/code/mercury/library/graphics/display/include
     ${BLUR_TOP}/code/vendor/volk ${BLUR_TOP}/code/vendor/vma ${BLUR_VULKAN_SDK}/Include)
-target_compile_definitions(blur_vulkan PUBLIC VK_USE_PLATFORM_WIN32_KHR)
+target_compile_definitions(blur_vulkan PUBLIC VK_USE_PLATFORM_WIN32_KHR NOMINMAX)
 target_compile_features(blur_vulkan PRIVATE cxx_std_17)
 set_target_properties(blur_vulkan PROPERTIES FOLDER "vulkan")
 
@@ -18,3 +29,9 @@ add_executable(vulkan_probe ${BLUR_TOP}/tools/vulkan_probe/main.cpp)
 target_compile_features(vulkan_probe PRIVATE cxx_std_17)
 target_link_libraries(vulkan_probe PRIVATE blur_vulkan)
 set_target_properties(vulkan_probe PROPERTIES FOLDER "vulkan")
+
+# Same resource calls on D3D11 and on the layer, compared byte for byte.
+add_executable(vulkan_resource_reference ${BLUR_TOP}/tools/vulkan_layer/resource_reference.cpp)
+target_compile_features(vulkan_resource_reference PRIVATE cxx_std_17)
+target_link_libraries(vulkan_resource_reference PRIVATE blur_vulkan d3d11 dxguid)
+set_target_properties(vulkan_resource_reference PROPERTIES FOLDER "vulkan")

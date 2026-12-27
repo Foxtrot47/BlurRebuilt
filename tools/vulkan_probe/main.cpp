@@ -1,8 +1,6 @@
 // [Blur2PC][Vulkan] Draw with two of the game's own built-in shaders, read the
 // pixels back, then present to a window. Exit code 0 means every check passed.
 // Usage: vulkan_probe <_work/build/gen/vulkan> <vs module hash> <ps module hash>
-#define VK_USE_PLATFORM_WIN32_KHR
-#define NOMINMAX
 #include <windows.h>
 #include "Display/Device/Vulkan/VulkanCore.h"
 #include <cstdio>
@@ -11,6 +9,8 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <thread>
+#include "Display/Device/Vulkan/VulkanFormats.h"
 using namespace Display::Vulkan;
 
 static VkShaderModule Load(VkDevice device, const std::string& path)
@@ -114,6 +114,46 @@ int main(int argc, char** argv)
         check(near_(8, 8, 255, 128, 64), "game shaders draw the vertex colour at upper left");
         check(near_(56, 56, 0, 0, 255), "clear colour is untouched at lower right");
 
+        // Loader threads create and fill buffers while the main thread submits.
+        S_Buffer results[4]; std::atomic<int> uploaded{0};
+        std::vector<std::thread> loaders;
+        for (int t = 0; t < 4; ++t)
+        {
+            core.CreateBuffer(256 * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true, results[t]);
+            loaders.emplace_back([&, t]
+            {
+                for (unsigned i = 0; i < 256; ++i)
+                {
+                    S_Buffer source;
+                    if (!core.CreateBuffer(4, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true, source)) return;
+                    *static_cast<unsigned*>(source.mapped) = t * 1000 + i;
+                    const VkBuffer from = source.buffer, to = results[t].buffer;
+                    core.Enqueue([=](VkCommandBuffer setup) { const VkBufferCopy region = {0, i * 4, 4}; vkCmdCopyBuffer(setup, from, to, 1, &region); });
+                    core.Destroy(source);
+                    ++uploaded;
+                }
+            });
+        }
+        while (uploaded < 1024) { if (!core.BeginFrame() || !core.EndFrame()) break; }
+        for (auto& loader : loaders) loader.join();
+        core.BeginFrame(); core.EndFrame(); core.WaitIdle();
+        bool intact = true;
+        for (int t = 0; t < 4; ++t) for (unsigned i = 0; i < 256; ++i) intact &= static_cast<unsigned*>(results[t].mapped)[i] == t * 1000 + i;
+        check(intact, "1024 uploads from four threads arrive while frames are submitted");
+
+        int unsupported = 0;
+        for (int f = 1; f < 120; ++f)
+            for (bool depth : {false, true})
+                if (const S_Format* item = FindFormat(DXGI_FORMAT(f), depth))
+                {
+                    VkFormatProperties properties; vkGetPhysicalDeviceFormatProperties(core.Physical(), item->format, &properties);
+                    const bool isDepth = (item->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) != 0;
+                    const VkFormatFeatureFlags need = isDepth ? VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT : VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+                    const bool vertexOnly = (properties.bufferFeatures & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT) && f == DXGI_FORMAT_R32G32B32_FLOAT;
+                    if ((properties.optimalTilingFeatures & need) != need && !vertexOnly) { printf("  DXGI format %d is not usable\n", f); ++unsupported; }
+                }
+        check(unsupported == 0, "the GPU supports every mapped texture format");
+
         int presented = 0;
         for (int i = 0; i < 120; ++i)
         {
@@ -126,7 +166,7 @@ int main(int argc, char** argv)
         check(presented == 120, "present 120 frames across a resize and a vsync change");
         if (core.Error()[0]) printf("error: %s\n", core.Error());
         core.WaitIdle();
-        core.Destroy(offscreen); core.Destroy(readback);
+        core.Destroy(offscreen); core.Destroy(readback); for (S_Buffer& buffer : results) core.Destroy(buffer);
         vkDestroyPipeline(device, pipeline, nullptr); vkDestroyPipelineLayout(device, programLayout, nullptr);
         for (auto set : sets) vkDestroyDescriptorSetLayout(device, set, nullptr);
         vkDestroyShaderModule(device, vs, nullptr); vkDestroyShaderModule(device, ps, nullptr);

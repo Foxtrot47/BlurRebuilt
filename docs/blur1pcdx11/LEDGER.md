@@ -1215,3 +1215,9 @@ Did: added VulkanCore (device, graphics and async compute queues, VMA, two frame
 Verified: vulkan_probe with the validation layer (synchronization checks on), RX 7700 XT; result in this session's report.
 Blocked: none. The game does not link the layer yet.
 Next: the D3D11-interface layer (resources and views, state objects, pipeline cache keyed on state, draw submission), then the effect runtime replacing FX11.
+
+## 2026-12-27 - session Claude vulkan-rt - T316 resource half of the layer
+Did: VulkanCore accepts uploads and releases from any thread; added VulkanFormats and VulkanLayer/VulkanResources: ID3D11Device and ID3D11DeviceContext on Vulkan for buffers, 2D/cube/3D and staging textures, views, map, update, copy, resolve, clear, flush and private data. tools/vulkan_layer/gen_stubs.py generates base classes that report any D3D11 call the layer does not provide. D24S8 is stored as D32_SFLOAT_S8 (AMD has no D24S8).
+Verified: vulkan_resource_reference runs the same calls on Microsoft's D3D11 and on the layer: 162 comparisons equal, no validation errors, no leaked references. It fails when discard renaming or the sRGB clear is broken on purpose.
+Blocked: none. Not covered: depth readback (staging depth copies), multisample resolve, depth clears.
+Next: state objects, shaders, input layouts, pipeline cache and draws; then the effect runtime.

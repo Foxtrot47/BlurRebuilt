@@ -1,6 +1,4 @@
 // [Blur2PC][Vulkan] See VulkanCore.h.
-#define VK_USE_PLATFORM_WIN32_KHR
-#define NOMINMAX
 #include <windows.h>
 #define VOLK_IMPLEMENTATION
 #include <volk.h>
@@ -194,9 +192,37 @@ bool C_Core::CreateDevice()
         VkCommandBufferAllocateInfo commands = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
         commands.commandPool = frame.pool; commands.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY; commands.commandBufferCount = 1;
         result = vkAllocateCommandBuffers(m_Device, &commands, &frame.commands);
+        if (result == VK_SUCCESS) result = vkAllocateCommandBuffers(m_Device, &commands, &frame.setup);
         if (result != VK_SUCCESS) return Fail("vkAllocateCommandBuffers", result);
     }
     return true;
+}
+
+void C_Core::Enqueue(std::function<void(VkCommandBuffer)> work)
+{
+    std::lock_guard<std::mutex> lock(m_PendingLock);
+    m_Setup.push_back(std::move(work));
+}
+
+void C_Core::Release(std::function<void()> release)
+{
+    std::lock_guard<std::mutex> lock(m_PendingLock);
+    m_Releases.emplace_back(m_Submitted + 1, std::move(release));
+}
+
+bool C_Core::Completed(uint64_t value) const
+{
+    uint64_t reached = 0;
+    vkGetSemaphoreCounterValue(m_Device, m_Timeline, &reached);
+    return reached >= value;
+}
+
+bool C_Core::Wait(uint64_t value)
+{
+    VkSemaphoreWaitInfo wait = {VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
+    wait.semaphoreCount = 1; wait.pSemaphores = &m_Timeline; wait.pValues = &value;
+    const VkResult result = vkWaitSemaphores(m_Device, &wait, UINT64_MAX);
+    return result == VK_SUCCESS || Fail("The GPU stopped responding", result);
 }
 
 VkCommandBuffer C_Core::BeginFrame()
@@ -204,16 +230,18 @@ VkCommandBuffer C_Core::BeginFrame()
     S_Frame& frame = m_Frames[m_Index];
     if (frame.value)
     {
-        VkSemaphoreWaitInfo wait = {VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
-        wait.semaphoreCount = 1; wait.pSemaphores = &m_Timeline; wait.pValues = &frame.value;
-        const VkResult result = vkWaitSemaphores(m_Device, &wait, UINT64_MAX);
-        if (result != VK_SUCCESS) { Fail("The GPU stopped responding", result); return VK_NULL_HANDLE; }
+        if (!Wait(frame.value)) return VK_NULL_HANDLE;
         uint64_t times[2] = {};
         if (vkGetQueryPoolResults(m_Device, frame.timestamps, 0, 2, sizeof(times), times, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
             m_GpuMilliseconds = double(times[1] - times[0]) * m_Properties.limits.timestampPeriod * 1e-6;
     }
-    for (auto& release : frame.release) release();
-    frame.release.clear();
+    std::vector<std::function<void()>> releases;
+    {
+        std::lock_guard<std::mutex> lock(m_PendingLock);
+        while (!m_Releases.empty() && Completed(m_Releases.front().first))
+        { releases.push_back(std::move(m_Releases.front().second)); m_Releases.pop_front(); }
+    }
+    for (auto& release : releases) release();
     for (size_t i = 0; i <= frame.setPool && i < frame.sets.size(); ++i) vkResetDescriptorPool(m_Device, frame.sets[i], 0);
     frame.setPool = 0; frame.uploadBlock = 0; frame.uploadUsed = 0;
     vkResetCommandPool(m_Device, frame.pool, 0);
@@ -235,15 +263,30 @@ bool C_Core::EndFrame()
     vkEndCommandBuffer(frame.commands);
     m_Recording = false;
 
-    frame.value = ++m_Submitted;
+    // Taking the queue and advancing the value together keeps an object that a
+    // loader thread queued now from being released with the previous frame.
+    std::vector<std::function<void(VkCommandBuffer)>> setup;
+    {
+        std::lock_guard<std::mutex> lock(m_PendingLock);
+        setup.swap(m_Setup);
+        frame.value = ++m_Submitted;
+    }
+    if (!setup.empty())
+    {
+        VkCommandBufferBeginInfo begin = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO}; begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        vkBeginCommandBuffer(frame.setup, &begin);
+        for (auto& work : setup) work(frame.setup);
+        vkEndCommandBuffer(frame.setup);
+    }
     VkSemaphoreSubmitInfo wait = {VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO}, signal[2] = {{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO}, {VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO}};
     wait.semaphore = frame.acquired; wait.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
     signal[0].semaphore = m_Timeline; signal[0].value = frame.value; signal[0].stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
     if (present) { signal[1].semaphore = m_Rendered[m_BackBuffer]; signal[1].stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT; }
-    VkCommandBufferSubmitInfo commands = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO}; commands.commandBuffer = frame.commands;
+    VkCommandBufferSubmitInfo commands[2] = {{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO}, {VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO}};
+    commands[0].commandBuffer = frame.setup; commands[1].commandBuffer = frame.commands;
     VkSubmitInfo2 submit = {VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
     submit.waitSemaphoreInfoCount = present ? 1 : 0; submit.pWaitSemaphoreInfos = &wait;
-    submit.commandBufferInfoCount = 1; submit.pCommandBufferInfos = &commands;
+    submit.commandBufferInfoCount = setup.empty() ? 1 : 2; submit.pCommandBufferInfos = setup.empty() ? commands + 1 : commands;
     submit.signalSemaphoreInfoCount = present ? 2 : 1; submit.pSignalSemaphoreInfos = signal;
     VkResult result = vkQueueSubmit2(m_Graphics, 1, &submit, VK_NULL_HANDLE);
     if (result != VK_SUCCESS) return Fail("vkQueueSubmit2", result);
@@ -415,13 +458,13 @@ bool C_Core::CreateImage(VkExtent2D extent, VkFormat format, VkImageUsageFlags u
 void C_Core::Destroy(S_Buffer& buffer)
 {
     const S_Buffer old = buffer; buffer = S_Buffer();
-    if (old.buffer) m_Frames[m_Index].release.push_back([=] { vmaDestroyBuffer(m_Allocator, old.buffer, old.memory); });
+    if (old.buffer) Release([=] { vmaDestroyBuffer(m_Allocator, old.buffer, old.memory); });
 }
 
 void C_Core::Destroy(S_Image& image)
 {
     const S_Image old = image; image = S_Image();
-    if (old.image) m_Frames[m_Index].release.push_back([=] { vkDestroyImageView(m_Device, old.view, nullptr); vmaDestroyImage(m_Allocator, old.image, old.memory); });
+    if (old.image) Release([=] { vkDestroyImageView(m_Device, old.view, nullptr); vmaDestroyImage(m_Allocator, old.image, old.memory); });
 }
 
 void C_Core::Transition(VkCommandBuffer commands, S_Image& image, VkImageLayout layout)
@@ -443,9 +486,10 @@ void C_Core::Shutdown()
     if (m_Device)
     {
         vkDeviceWaitIdle(m_Device);
+        for (auto& release : m_Releases) release.second();
+        m_Releases.clear(); m_Setup.clear();
         for (S_Frame& frame : m_Frames)
         {
-            for (auto& release : frame.release) release();
             for (S_Buffer& block : frame.uploads) vmaDestroyBuffer(m_Allocator, block.buffer, block.memory);
             for (VkDescriptorPool pool : frame.sets) vkDestroyDescriptorPool(m_Device, pool, nullptr);
             vkDestroyQueryPool(m_Device, frame.timestamps, nullptr);

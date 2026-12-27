@@ -6,7 +6,10 @@
 // build on this; neither goes through the other.
 #include <volk.h>
 #include <vk_mem_alloc.h>
+#include <atomic>
+#include <deque>
 #include <functional>
+#include <mutex>
 #include <vector>
 
 namespace Display { namespace Vulkan {
@@ -34,6 +37,7 @@ public:
     const char* Error() const { return m_Error; }
     unsigned ValidationErrors() const { return m_ValidationErrors; }
     VkDevice Device() const { return m_Device; }
+    VkPhysicalDevice Physical() const { return m_Physical; }
     VkQueue ComputeQueue() const { return m_Compute; }
     uint32_t ComputeFamily() const { return m_ComputeFamily; }
     VkPipelineCache PipelineCache() const { return m_PipelineCache; }
@@ -43,6 +47,15 @@ public:
     bool EndFrame(); // submits, and presents if a swapchain image was acquired
     // Null when the window has no drawable area, such as while minimised.
     S_Image* AcquireBackBuffer(bool vsync);
+    // Any thread: record work that runs before this frame's own commands.
+    void Enqueue(std::function<void(VkCommandBuffer)> work);
+    // Any thread: run once no submitted or recording frame can use the object.
+    void Release(std::function<void()> release);
+    uint64_t RecordingValue() const { return m_Submitted + 1; }
+    bool Completed(uint64_t value) const;
+    bool Wait(uint64_t value);
+    VmaAllocator Allocator() const { return m_Allocator; }
+    VkCommandBuffer Commands() const { return m_Recording ? m_Frames[m_Index].commands : VK_NULL_HANDLE; }
     void WaitIdle() { if (m_Device) vkDeviceWaitIdle(m_Device); }
 
     // Per-frame memory: a pointer bump, recycled when the GPU has finished with it.
@@ -59,12 +72,11 @@ public:
 private:
     struct S_Frame
     {
-        VkCommandPool pool = VK_NULL_HANDLE; VkCommandBuffer commands = VK_NULL_HANDLE;
+        VkCommandPool pool = VK_NULL_HANDLE; VkCommandBuffer commands = VK_NULL_HANDLE, setup = VK_NULL_HANDLE;
         VkSemaphore acquired = VK_NULL_HANDLE; VkQueryPool timestamps = VK_NULL_HANDLE;
         uint64_t value = 0;
         std::vector<S_Buffer> uploads; size_t uploadBlock = 0; VkDeviceSize uploadUsed = 0;
         std::vector<VkDescriptorPool> sets; size_t setPool = 0;
-        std::vector<std::function<void()>> release;
     };
     bool Fail(const char* what, VkResult result = VK_SUCCESS);
     bool CreateDevice();
@@ -79,7 +91,9 @@ private:
     VkQueue m_Graphics = VK_NULL_HANDLE, m_Compute = VK_NULL_HANDLE;
     uint32_t m_GraphicsFamily = 0, m_ComputeFamily = 0;
     VkPipelineCache m_PipelineCache = VK_NULL_HANDLE;
-    VkSemaphore m_Timeline = VK_NULL_HANDLE; uint64_t m_Submitted = 0;
+    VkSemaphore m_Timeline = VK_NULL_HANDLE; std::atomic<uint64_t> m_Submitted{0};
+    std::mutex m_PendingLock; std::vector<std::function<void(VkCommandBuffer)>> m_Setup;
+    std::deque<std::pair<uint64_t, std::function<void()>>> m_Releases;
     S_Frame m_Frames[FramesInFlight]; unsigned m_Index = 0; bool m_Recording = false;
 
     HWND m_Window = nullptr; VkSurfaceKHR m_Surface = VK_NULL_HANDLE; VkSwapchainKHR m_Swapchain = VK_NULL_HANDLE;
