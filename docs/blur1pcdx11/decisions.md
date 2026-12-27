@@ -65,3 +65,9 @@ T269 direction (2026-10-25, accepted by explicit user approval and commit/propag
 T271 - AMAX release packaging (2026-11-02, accepted by explicit user instruction): after being told the AMAX build/packaging changes and host source/script were uncommitted/untracked and must be committed and pushed before v1.6, the user said "Do it." Commit and push the complete T259/T261 dependency set to uKER/BlurRebuilt master. Preserve the remote README edits by merging rebuilt/master, retain the accepted BlurRebuilt-only integration boundary, and leave creating/tagging/publishing v1.6 to the user. This supersedes earlier AMAX notes saying commit/push was not yet requested.
 
 PR 9 remaining scope (2026-12-18, explicit user decision): after T276/T277 took PR 9's defect fixes, the rest of the PR is declined. Render adapter selection stays with Windows: no EnumAdapterByGpuPreference selection, BLUR_DX11_GPU switch or Optimus/PowerXpress exports. No new options for now, so no Maximum FPS graphics option; the limiter stays the existing Framework.Timer.FrameLimit debug var. No controller backend beyond what Windows supports (XInput): InputFusion and its vendored notices are declined. The installer, release workflow and contributor documentation are not taken.
+
+## T316: one Vulkan layer serves the engine's D3D11 calls (2026-12-27)
+
+Status: accepted (user, 2026-12-27).
+
+The Vulkan renderer supplies the D3D11 calls the engine makes (about 60) from one layer, instead of a second copy of each `d3d11/` folder. Engine code and its fixes stay common to both renderers; D3D11-style names remain. Ray tracing does not go through the layer: it uses `VulkanCore` directly, with its own passes, bindless resources and async compute. Before the ray tracing stage starts, the Vulkan renderer must be no slower than D3D11 in the same race (about 3 ms GPU and 3 ms render CPU at 2560x1440 on an RX 7700 XT).

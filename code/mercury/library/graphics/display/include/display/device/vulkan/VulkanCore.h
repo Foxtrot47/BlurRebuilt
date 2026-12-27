@@ -1,0 +1,95 @@
+#ifndef DISPLAY_DEVICE_VULKAN_CORE_H
+#define DISPLAY_DEVICE_VULKAN_CORE_H
+
+// [Blur2PC][Vulkan] Device, queues, memory, frames and presentation. The layer
+// that serves the engine's D3D11 calls and the native ray tracing passes both
+// build on this; neither goes through the other.
+#include <volk.h>
+#include <vk_mem_alloc.h>
+#include <functional>
+#include <vector>
+
+namespace Display { namespace Vulkan {
+
+struct S_Buffer { VkBuffer buffer = VK_NULL_HANDLE; VmaAllocation memory = nullptr; void* mapped = nullptr; VkDeviceSize size = 0; };
+struct S_Image
+{
+    VkImage image = VK_NULL_HANDLE; VmaAllocation memory = nullptr; VkImageView view = VK_NULL_HANDLE;
+    VkFormat format = VK_FORMAT_UNDEFINED; VkExtent2D extent = {}; VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
+};
+struct S_Slice { VkBuffer buffer; VkDeviceSize offset; void* data; };
+
+class C_Core
+{
+public:
+    enum { FramesInFlight = 2 };
+    ~C_Core() { Shutdown(); }
+
+    // window may be null for offscreen use.
+    bool Initialise(HWND window, bool validation);
+    void Shutdown();
+
+    bool RayTracing() const { return m_RayTracing; }
+    const char* Name() const { return m_Properties.deviceName; }
+    const char* Error() const { return m_Error; }
+    unsigned ValidationErrors() const { return m_ValidationErrors; }
+    VkDevice Device() const { return m_Device; }
+    VkQueue ComputeQueue() const { return m_Compute; }
+    uint32_t ComputeFamily() const { return m_ComputeFamily; }
+    VkPipelineCache PipelineCache() const { return m_PipelineCache; }
+
+    // Waits for the oldest frame, recycles its memory and starts recording.
+    VkCommandBuffer BeginFrame();
+    bool EndFrame(); // submits, and presents if a swapchain image was acquired
+    // Null when the window has no drawable area, such as while minimised.
+    S_Image* AcquireBackBuffer(bool vsync);
+    void WaitIdle() { if (m_Device) vkDeviceWaitIdle(m_Device); }
+
+    // Per-frame memory: a pointer bump, recycled when the GPU has finished with it.
+    S_Slice Upload(VkDeviceSize bytes, VkDeviceSize alignment = 256);
+    VkDescriptorSet AllocateSet(VkDescriptorSetLayout layout);
+
+    bool CreateBuffer(VkDeviceSize bytes, VkBufferUsageFlags usage, bool hostVisible, S_Buffer& buffer);
+    bool CreateImage(VkExtent2D extent, VkFormat format, VkImageUsageFlags usage, S_Image& image);
+    void Destroy(S_Buffer& buffer); // deferred until no frame in flight can use it
+    void Destroy(S_Image& image);
+    static void Transition(VkCommandBuffer commands, S_Image& image, VkImageLayout layout);
+    double LastGpuMilliseconds() const { return m_GpuMilliseconds; }
+
+private:
+    struct S_Frame
+    {
+        VkCommandPool pool = VK_NULL_HANDLE; VkCommandBuffer commands = VK_NULL_HANDLE;
+        VkSemaphore acquired = VK_NULL_HANDLE; VkQueryPool timestamps = VK_NULL_HANDLE;
+        uint64_t value = 0;
+        std::vector<S_Buffer> uploads; size_t uploadBlock = 0; VkDeviceSize uploadUsed = 0;
+        std::vector<VkDescriptorPool> sets; size_t setPool = 0;
+        std::vector<std::function<void()>> release;
+    };
+    bool Fail(const char* what, VkResult result = VK_SUCCESS);
+    bool CreateDevice();
+    bool CreateSwapchain(bool vsync);
+    void DestroySwapchain();
+    static VKAPI_ATTR VkBool32 VKAPI_CALL OnMessage(VkDebugUtilsMessageSeverityFlagBitsEXT, VkDebugUtilsMessageTypeFlagsEXT,
+        const VkDebugUtilsMessengerCallbackDataEXT*, void*);
+
+    VkInstance m_Instance = VK_NULL_HANDLE; VkDebugUtilsMessengerEXT m_Messenger = VK_NULL_HANDLE;
+    VkPhysicalDevice m_Physical = VK_NULL_HANDLE; VkPhysicalDeviceProperties m_Properties = {};
+    VkDevice m_Device = VK_NULL_HANDLE; VmaAllocator m_Allocator = nullptr;
+    VkQueue m_Graphics = VK_NULL_HANDLE, m_Compute = VK_NULL_HANDLE;
+    uint32_t m_GraphicsFamily = 0, m_ComputeFamily = 0;
+    VkPipelineCache m_PipelineCache = VK_NULL_HANDLE;
+    VkSemaphore m_Timeline = VK_NULL_HANDLE; uint64_t m_Submitted = 0;
+    S_Frame m_Frames[FramesInFlight]; unsigned m_Index = 0; bool m_Recording = false;
+
+    HWND m_Window = nullptr; VkSurfaceKHR m_Surface = VK_NULL_HANDLE; VkSwapchainKHR m_Swapchain = VK_NULL_HANDLE;
+    std::vector<S_Image> m_BackBuffers; std::vector<VkSemaphore> m_Rendered;
+    uint32_t m_BackBuffer = UINT32_MAX; bool m_Vsync = true, m_Rebuild = false;
+
+    bool m_RayTracing = false; unsigned m_ValidationErrors = 0; double m_GpuMilliseconds = 0;
+    char m_Error[512] = {};
+};
+
+} }
+
+#endif

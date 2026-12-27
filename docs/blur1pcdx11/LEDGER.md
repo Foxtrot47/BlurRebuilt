@@ -1197,3 +1197,21 @@ Did: on user instruction, committed the DX11 T278 edits as 5ae88ba2 together wit
 Verified: code diff reviewed; runtime evidence is the earlier T278 round trip, not repeated here.
 Blocked: none.
 Next: user check with a real Alt+Enter; release.
+
+## 2026-12-27 - session Claude vulkan-rt - T315 Clang/Ninja build
+Did: added `CMakePresets.json` (`clang-speed`, `clang-master`) and `tools/build_clang.ps1`; fixed the source constructs clang-cl rejects (tagged `[Blur2PC][Clang]` where the reason is not obvious). Three faults appeared only at run time: `__attribute__` must stay blank for engine code (it changes structure layouts); libtomcrypt/libtommath take LP64 paths from `__x86_64__`, which clang-cl defines and MSVC does not (pak signature check failed); Clang drops stores made by destructors, which the physics pools read afterwards (`-fno-lifetime-dse`). Flags and reasons are in cmake/blur_common.cmake. Added `BLUR2PC_AUTODRIVE=1` (not in Master): the AI drives the player's car in scripted runs.
+Verified: clang-speed and clang-master link with 0 errors. clang-speed, D3D11, private data/save folders: complete career race tier 1 event 1 (3 laps, results screen), exit 0, about 60 fps with vsync at 2560x1440. Stills in _work/run_dev/full/sheet_view.png.
+Blocked: none. Not run: clang-master, split screen, online.
+Next: confirm the MSVC build with these edits, then the Vulkan backend.
+
+## 2026-12-27 - session Claude vulkan-rt - T315 closed, T316 shaders
+Did: T315 closed (MSVC x64 Release also builds with these edits, errsum 0). T316: installed Vulkan SDK 1.4.370.0; vendored volk and VMA 3.5.0; added tools/vulkan_shadercompile (`fx_to_hlsl.py`, `compile_spirv.py`), which converts the D3D11 build's generated effect and built-in sources to HLSL for DXC and writes a deduplicated SPIR-V library with an index. Interface: set 0 vertex, set 1 pixel; binding = b, 32+t, 96+s; varying and vertex-input locations come from the HLSL semantic.
+Verified: every program compiles and passes spirv-val (counts printed by the tool). Rendering equivalence with D3D11 is not verified: no Vulkan device exists yet.
+Blocked: backend shape needs the user's decision (see plan discussion).
+Next: Vulkan device, swapchain, memory and pipeline cache.
+
+## 2026-12-27 - session Claude vulkan-rt - T316 Vulkan core
+Did: added VulkanCore (device, graphics and async compute queues, VMA, two frames in flight, per-frame upload and descriptor memory, swapchain, GPU timestamps), cmake/vulkan.cmake and tools/vulkan_probe. compile_spirv.py now strips the GOOGLE reflection extensions after assigning locations.
+Verified: vulkan_probe with the validation layer (synchronization checks on), RX 7700 XT; result in this session's report.
+Blocked: none. The game does not link the layer yet.
+Next: the D3D11-interface layer (resources and views, state objects, pipeline cache keyed on state, draw submission), then the effect runtime replacing FX11.

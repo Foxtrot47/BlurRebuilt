@@ -39,3 +39,6 @@ include(${BLUR_TOP}/cmake/overrides.cmake)
 # ---- phase additions (each phase branch includes its own cmake file here) ----
 include(${BLUR_TOP}/cmake/dx11.cmake)
 target_link_libraries(Amax PRIVATE blur_dx11)
+
+# [Blur2PC][Vulkan]
+include(${BLUR_TOP}/cmake/vulkan.cmake)
