@@ -30,7 +30,7 @@ NOALIAS __forceinline C_Quaternion::C_Quaternion( const Quaternion& q )
 }
 
 /// New Maths Quaternion Cast
-NOALIAS __forceinline C_Quaternion::operator const Quaternion() const __restrict
+NOALIAS __forceinline C_Quaternion::operator Quaternion() const __restrict
 {
     Quaternion q;
     #if defined( _VMX128_ )
@@ -285,7 +285,7 @@ NOALIAS __forceinline C_Quaternion::C_Quaternion( const HMat33& matrix )
 }
 
 /// Cast to HVec4
-NOALIAS __forceinline C_Quaternion::operator const HVec4() const __restrict
+NOALIAS __forceinline C_Quaternion::operator HVec4() const __restrict
 {
     #if defined( _VMX128_ )
     
@@ -301,7 +301,7 @@ NOALIAS __forceinline C_Quaternion::operator const HVec4() const __restrict
 
 /// Cast to Fixed4_S16
 template < int T_Precision >
-NOALIAS __forceinline C_Quaternion::operator const MathsStorage::Fixed4_S16<T_Precision> () const __restrict
+NOALIAS __forceinline C_Quaternion::operator MathsStorage::Fixed4_S16<T_Precision> () const __restrict
 {
 	// todo - maintainability of code - intermediate #defines to share code with other similar cases.
     MathsStorage::Fixed4_S16<T_Precision> result;
@@ -1379,7 +1379,7 @@ NOALIAS __forceinline void operator /= ( C_Quaternion& q, const F32& f )
 }
 
 /// Cast to HMat33 Rotation Matrix
-NOALIAS __forceinline C_Quaternion::operator const HMat33 () const __restrict
+NOALIAS __forceinline C_Quaternion::operator HMat33 () const __restrict
 {
     const C_Quaternion conjugate( !(*this) );
     

@@ -5,7 +5,7 @@
 #include <shared_actors/Components/Impl/BaseElementManagerComponents.h>
 
 
-struct BasePhysicalObject::C_ElementObject;
+namespace BasePhysicalObject { struct C_ElementObject; }
 namespace ResourceUtils
 {
 	struct C_GameModel;

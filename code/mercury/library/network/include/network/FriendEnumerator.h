@@ -22,11 +22,12 @@
 #include <Network/DemonwareTask.h>
 #include <Network/SystemHeaders.h>
 
+namespace MT { class Lock; }
+
 namespace NetPlay
 {
 	// forward declarations..
 	struct	FullProfile;
-	class	MT::Lock;
 	class	C_AsyncTask;	 
 
 	/// A wrapper for receiving friends data from the servers.

@@ -434,7 +434,7 @@ namespace airacingtech
 #endif
 		}
 
-		inline Maths::HF32 GetDistanceUsingOffsetParamAndLine(Maths::HF32 PCREF offset, int line) const
+		inline Maths::HF32 GetDistanceUsingOffsetParamAndLine(const Maths::HF32 PCREF offset, int line) const
 		{
 			assert(line >= AITrackDataLines::TRACK_DATA_LINE_RIGHT_5 && line <= AITrackDataLines::TRACK_DATA_LINE_LEFT_5);
 

@@ -401,6 +401,12 @@ typedef	unsigned int	INTPTR;		//TODO:"the integer the same size as a pointer"- c
 #define NOINLINE __declspec( noinline )
 #define NOVTABLE __declspec( novtable )
 #define NORETURN __declspec( noreturn )
+#if defined(__clang__)
+// [Blur2PC][Clang] clang-cl's intrinsic headers need the real keyword, so read them first.
+// The engine's own uses must stay blank: honouring aligned(16) changes the PC structure layouts.
+#include <intrin.h>
+#include <immintrin.h>
+#endif
 #define __attribute__(X)
 #define THREAD_LOCAL_STORAGE __declspec( thread )
 
@@ -439,7 +445,9 @@ typedef	unsigned int	INTPTR;		//TODO:"the integer the same size as a pointer"- c
 	#define DEPRECATED __declspec(deprecated)
 #endif 
 
-#if defined(COMPILER_VC_8) //restrict only supported in later MS compilers
+// [Blur2PC][Clang] Clang ranks __restrict member qualifiers in overload resolution and
+// matches them between declaration and definition; MSVC does not. It is only a hint.
+#if defined(COMPILER_VC_8) && !defined(__clang__) //restrict only supported in later MS compilers
 //#define RESTRICT __restrict
 #else
 #define __restrict

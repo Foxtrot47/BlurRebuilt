@@ -129,7 +129,7 @@ namespace Maths
 //void HF32::DbgPrint( char* text ) const
 //{
 //    char buffer[256];
-//    sprintf_s( buffer, 256, "%s HF32( %+8.3f )\n", text, operator const F32() );
+//    sprintf_s( buffer, 256, "%s HF32( %+8.3f )\n", text, operator F32() );
 //    OutputDebugString( buffer );
 //}
 //

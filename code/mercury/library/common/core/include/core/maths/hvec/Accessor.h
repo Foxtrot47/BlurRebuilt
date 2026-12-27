@@ -25,7 +25,7 @@ namespace Maths
         VectorAccessor( VectorType& vector, const unsigned index );
         
         /// Cast to ElementType
-        operator const ElementType () const;
+        operator ElementType () const;
         
         /// ElementType Assignment
         void operator = ( const ElementType& value ) const;
@@ -58,7 +58,7 @@ namespace Maths
         ConstVecAccessor( const VectorType& vector, const unsigned index );
         
         /// Cast to ElementType
-        operator const ElementType () const;
+        operator ElementType () const;
         
         void operator = ( const ConstVecAccessor<VectorType>& copy ) { m_Vector = copy.m_Vector; m_Index = copy.m_Index; }
         

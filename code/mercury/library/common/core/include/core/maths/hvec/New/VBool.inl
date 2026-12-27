@@ -19,7 +19,7 @@ namespace Maths
 /// @{
 
 /// VBool cast to bool
-NOALIAS __forceinline VBool::operator const bool () const
+NOALIAS __forceinline VBool::operator bool () const
 {
     bool result;
     #if defined( _SPU_ )

@@ -363,7 +363,7 @@ NOALIAS __forceinline const Scalar_Bool& Scalar_Bool::operator = ( const Scalar_
 }
 
 /// Scalar Selector Test : if ( selector == 0xFFFFFFFF ) returns 1 else returns 0
-NOALIAS __forceinline Scalar_Bool::operator const bool () const __restrict
+NOALIAS __forceinline Scalar_Bool::operator bool () const __restrict
 {
     #if defined( _SPU_ )
     const unsigned int result = spu_extract( m_V, 0 );
@@ -808,7 +808,7 @@ NOALIAS __forceinline const Vec4Bool& Vector3_Bool::operator = ( const Vec4Bool&
 }
 
 /// Cast to Vec4Bool
-NOALIAS __forceinline Vector3_Bool::operator const Vec4Bool () const
+NOALIAS __forceinline Vector3_Bool::operator Vec4Bool () const
 {
     Vec4Bool result;
     #if defined( _SPU_ ) || defined( _PPU_ ) || defined( _VMX128_ ) || defined( _SSE_ )
@@ -1066,7 +1066,7 @@ NOALIAS __forceinline const Vec4Bool& Vector4_Bool::operator = ( const Vec4Bool&
 }
 
 /// Cast to Vec4Bool
-NOALIAS __forceinline Vector4_Bool::operator const Vec4Bool () const
+NOALIAS __forceinline Vector4_Bool::operator Vec4Bool () const
 {
     Vec4Bool result;
     #if defined( _SPU_ ) || defined( _PPU_ ) || defined( _VMX128_ ) || defined( _SSE_ )

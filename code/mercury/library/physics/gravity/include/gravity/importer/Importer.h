@@ -194,10 +194,10 @@ public:
 	// The static data that is created is everything that was exported with the C_Converter::AddStaticNodes() method.
 	C_ImportSceneStaticInstance( C_Scene* pScene, C_ImportScene* pImportScene, const Maths::HVec3 PCREF desiredSize = Maths::HVec3(20.f, 20.f, 20.f),
 		const Maths::HVec3 PCREF maxCellSize = Maths::HVec3(100.f, 100.f, 100.f), 
-		Maths::HF32 PCREF fluidDepth = Maths::HF32(100.f));
+		const Maths::HF32 PCREF fluidDepth = Maths::HF32(100.f));
 
 	C_ImportSceneStaticInstance( C_Scene* pScene, C_ImportScene* pImportScene, const Maths::HVec3 PCREF desiredSize,
-		const Maths::HVec3 PCREF maxCellSize, const Collision::C_CollisionFilter* pFilter, const Collision::C_CollisionFilter* pFluidFilter, Maths::HF32 PCREF fluidDepth = Maths::HF32(100.f));
+		const Maths::HVec3 PCREF maxCellSize, const Collision::C_CollisionFilter* pFilter, const Collision::C_CollisionFilter* pFluidFilter, const Maths::HF32 PCREF fluidDepth = Maths::HF32(100.f));
 
 	// When this object is destroyed, the static parts that were added to the C_Scene in the constructor will be removed from the C_Scene.
 	~C_ImportSceneStaticInstance();

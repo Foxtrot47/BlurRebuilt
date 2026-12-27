@@ -381,8 +381,8 @@ public:
     NOALIAS __forceinline const Storage<T_Runtime,T_Storage>& operator = ( const T_Storage& src ) { m_Data = src; return *this; }
     NOALIAS __forceinline const Storage<T_Runtime,T_Storage>& operator = ( const T_Runtime& src ) { Store( src, &m_Data ); return *this; }
     
-    NOALIAS __forceinline operator const T_Storage () const { return m_Data; }
-    NOALIAS __forceinline operator const T_Runtime () const { return Load<T_Runtime>( &m_Data ); }
+    NOALIAS __forceinline operator T_Storage () const { return m_Data; }
+    NOALIAS __forceinline operator T_Runtime () const { return Load<T_Runtime>( &m_Data ); }
     
     T_Storage m_Data;
 };

@@ -11,7 +11,7 @@
 #include <AI/AI_Amax.h>
 
 
-class airacingtech::AITrackDataRoutes;
+namespace airacingtech { class AITrackDataRoutes; }
 
 namespace Game
 {

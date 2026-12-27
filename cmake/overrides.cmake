@@ -59,10 +59,12 @@ set(CMAKE_CXX_FLAGS_MINSIZEREL "/O2 /Ob2 /DNDEBUG")
 # [Blur2PC] T259: official AMAX is x86. Build its fixed-base compatibility host
 # with the generator's x86 tools while the game itself remains x64.
 if(BLUR_X64)
+    # [Blur2PC][Clang] Ninja has no generator instance; tools/build_clang.ps1 passes it.
+    set(BLUR_VS_INSTANCE "${CMAKE_GENERATOR_INSTANCE}" CACHE PATH "Visual Studio installation for the x86 companion")
     set(AMAX_HOST_OUTPUT "${CMAKE_BINARY_DIR}/amax_client_host/$<CONFIG>")
     add_custom_command(OUTPUT "${AMAX_HOST_OUTPUT}/AmaxClientHost.exe"
         COMMAND cmd /c call "${BLUR_TOP}/tools/amax_client_bridge/build_host.cmd"
-            "${CMAKE_GENERATOR_INSTANCE}" "${BLUR_TOP}" "${AMAX_HOST_OUTPUT}"
+            "${BLUR_VS_INSTANCE}" "${BLUR_TOP}" "${AMAX_HOST_OUTPUT}"
         DEPENDS "${BLUR_TOP}/tools/amax_client_bridge/build_host.cmd"
             "${BLUR_TOP}/code/amax/library/Network/AMAX/ClientHost.cpp"
             "${BLUR_TOP}/code/amax/library/Network/AMAX/BridgeProtocol.h"

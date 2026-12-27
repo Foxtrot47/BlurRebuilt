@@ -2,7 +2,7 @@
 #include <animation/pose/EventLogger.h>
 #include <animation/pose/Pose.h>
 #include "pose/Pose.inl"
-#include <animation/pose/PoseFields.h>
+#include <animation/pose/PoseFields.inl>
 #include <animation/common/StringId.h>
 
 namespace Animation

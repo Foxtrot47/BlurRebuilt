@@ -60,7 +60,7 @@ F16& F16::operator = (const F32 f32In)
 	return *this;
 }
 
-F16::operator const F32() const
+F16::operator F32() const
 {
 	FloatDecomp::C_F16 h(m_U16);
 	FloatDecomp::C_F32 resultF32;

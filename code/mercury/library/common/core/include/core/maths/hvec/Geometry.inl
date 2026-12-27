@@ -237,7 +237,7 @@ NOALIAS __forceinline C_Plane::C_Plane( const C_Vertex PCREF A, const C_Vertex P
 }
 
 /// Cast to HVec4
-NOALIAS __forceinline C_Plane::operator const HVec4 () const __restrict
+NOALIAS __forceinline C_Plane::operator HVec4 () const __restrict
 {
     return m_V;
 }
@@ -1211,7 +1211,7 @@ NOALIAS __forceinline C_AxisBox::C_AxisBox( const MathsStorage::Box3 * const pSt
 }
 
 /// Cast to Box3
-NOALIAS __forceinline C_AxisBox::operator const MathsStorage::Box3 () const __restrict
+NOALIAS __forceinline C_AxisBox::operator MathsStorage::Box3 () const __restrict
 {
 	MathsStorage::Box3 rtn;
 	rtn.vmin = m_Min;

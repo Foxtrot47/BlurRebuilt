@@ -33,7 +33,7 @@ public:
 	const MathsStorage::Float4A16&	GetRotation() const { return m_vRotation; }
 
 	// HVec QuatTrans cast
-	operator                const Maths::C_QuatTrans () const;
+	operator                Maths::C_QuatTrans () const;
 
 	MathsStorage::Float4A16	m_vPosition;
 	MathsStorage::Float4A16	m_vRotation;
@@ -89,7 +89,7 @@ FORCE_INLINE C_Node::C_Node(const Maths::C_QuatTrans& quatTrans)
 	SetRotation(quatTrans.Quaternion());
 }
 
-FORCE_INLINE C_Node::operator const Maths::C_QuatTrans () const
+FORCE_INLINE C_Node::operator Maths::C_QuatTrans () const
 {
 	Maths::C_Quaternion qRotation(Maths::Load<Maths::C_Quaternion>(&m_vRotation));
 	Maths::HVec3 vTranslation(Maths::Load<Maths::HVec3>(&m_vPosition));

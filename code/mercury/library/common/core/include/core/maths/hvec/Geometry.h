@@ -107,7 +107,7 @@ public:
     NOALIAS __forceinline C_Plane( const C_Vertex PCREF A, const C_Vertex PCREF B, const C_Vertex PCREF C );
     
     /// Cast to HVec4
-    NOALIAS __forceinline operator const HVec4 () const __restrict;
+    NOALIAS __forceinline operator HVec4 () const __restrict;
     
     /// Copy Assignment
     NOALIAS __forceinline const C_Plane&            operator = ( const C_Plane& copy );
@@ -545,7 +545,7 @@ public:
 	NOALIAS __forceinline C_AxisBox( MathsStorage::Box3 const * const pStorage );
 
     /// Cast to Box3
-	NOALIAS __forceinline operator const MathsStorage::Box3 () const __restrict;
+	NOALIAS __forceinline operator MathsStorage::Box3 () const __restrict;
 
     /// Accessor: Get Min
     NOALIAS __forceinline const HVec3               Min() const __restrict;

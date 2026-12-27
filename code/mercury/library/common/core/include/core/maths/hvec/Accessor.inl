@@ -28,8 +28,8 @@ VectorAccessor<VectorType>::VectorAccessor( VectorType& vector, const unsigned i
 /// Cast to ElementType
 template < class VectorType >
 FORCE_INLINE
-//VectorAccessor<VectorType>::operator const typename VectorType::m_DataType () const
-VectorAccessor<VectorType>::operator const typename VectorType::T_Element () const
+//VectorAccessor<VectorType>::operator typename VectorType::m_DataType () const
+VectorAccessor<VectorType>::operator typename VectorType::T_Element () const
 {
     switch ( m_Index )
     {
@@ -76,8 +76,8 @@ ConstVecAccessor<VectorType>::ConstVecAccessor( const VectorType& vector, const 
 /// Cast to ElementType
 template < class VectorType >
 FORCE_INLINE
-//ConstVecAccessor<VectorType>::operator const typename VectorType::m_DataType () const
-ConstVecAccessor<VectorType>::operator const typename VectorType::T_Element () const
+//ConstVecAccessor<VectorType>::operator typename VectorType::m_DataType () const
+ConstVecAccessor<VectorType>::operator typename VectorType::T_Element () const
 {
     switch ( m_Index )
     {

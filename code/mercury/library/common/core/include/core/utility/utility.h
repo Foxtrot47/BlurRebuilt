@@ -200,7 +200,7 @@ struct CopyConst
 };
 
 template <typename T, typename U>
-struct CopyConst<typename T, typename const U>
+struct CopyConst<T, const U>
 {
 	typedef const T Result;
 };

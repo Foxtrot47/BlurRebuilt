@@ -27,7 +27,7 @@ public:
 	typedef TreeBuilder<Key, SetItem<Key, Allocator>, Allocator, MultipleElements> Base;
 	using Base::Initialise;
 	using Base::Clear;
-	using Base::InsertionReturnType;
+	using typename Base::InsertionReturnType;
 
 	MultiSet() {}
 	MultiSet(const MultiSet& other) 

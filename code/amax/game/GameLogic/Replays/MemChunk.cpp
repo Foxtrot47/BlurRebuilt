@@ -16,7 +16,7 @@ NAME: C_MemChunk::C_MemChunk
 NOTE: Constructor, takes a specific size for the memory chunk
 ===============
 */
-C_MemChunk::C_MemChunk(U32 p_Size = 1) : m_Size(p_Size), m_MaxSize(UINT_MAX)
+C_MemChunk::C_MemChunk(U32 p_Size) : m_Size(p_Size), m_MaxSize(UINT_MAX)
 {
 	MEMORY_TRACKER_PUSH("game.memoryChunk");
 	m_Start = new U8[m_Size];

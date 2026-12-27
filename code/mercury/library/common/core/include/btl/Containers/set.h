@@ -36,7 +36,7 @@ public:
 	typedef TreeBuilder<Key, SetItem<Key, Allocator>, Allocator, UniqueElements> Base;
 	using Base::Initialise;
 	using Base::Clear;
-	using Base::InsertionReturnType;
+	using typename Base::InsertionReturnType;
 
 	Set() {}
 	Set(const Set& other) 

@@ -109,7 +109,7 @@ public:
     }
     
     /// Cast Operator: To bool for testing for NULL
-    operator const bool () const
+    operator bool () const
     {
         return m_Ptr != NULL;
     }
@@ -200,7 +200,7 @@ class WeakPtr
 {
 template < class T > friend class RefPtr;
 #ifndef COMPILER_GNU
-friend class WeakPtr;
+template < class T > friend class WeakPtr;
 #endif
 friend class RefObj;
 
@@ -262,7 +262,7 @@ public:
     }
     
     /// Cast Operator: To bool for testing for NULL
-    operator const bool () const
+    operator bool () const
     {
         return m_Ptr != NULL;
     }

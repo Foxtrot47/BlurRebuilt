@@ -286,10 +286,10 @@ public:
 
 	/// Access to elements.
 	template <int I, int J>
-	ElementType& Element() {BIZ_STATIC_ASSERT(I > -1 && I < SIZE); return At<I>().At<J>();}
+	ElementType& Element() {BIZ_STATIC_ASSERT(I > -1 && I < SIZE); return At<I>().template At<J>();}
 
 	template <int I, int J>
-	const ElementType& Element() const {BIZ_STATIC_ASSERT(I > -1 && I < SIZE); return At<I>().At<J>();} ///< Access to element J in row I
+	const ElementType& Element() const {BIZ_STATIC_ASSERT(I > -1 && I < SIZE); return At<I>().template At<J>();} ///< Access to element J in row I
 
 	// operators
 	template<typename Evaluator>

@@ -57,6 +57,22 @@ add_compile_options(/MP /W3 /permissive /Zc:wchar_t /EHsc /GR /bigobj /Zi
 if(BLUR_X64)
     add_compile_options(/we4311 /we4302)
 endif()
+# [Blur2PC][Clang] clang-cl accepts the flags above. The rest keeps MSVC's behaviour:
+#  - errors MSVC never raised for this code: narrowing in initialiser lists, and
+#    passing the address of a temporary that lives until the call returns;
+#  - no optimisation on aliasing, signed overflow or non-null `this`, which MSVC
+#    does not assume and the 2010 source does not respect; no FP contraction.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    add_compile_options(
+        -Wno-c++11-narrowing -Wno-address-of-temporary
+        /clang:-fno-strict-aliasing /clang:-fwrapv
+        /clang:-fno-lifetime-dse # pools read m_Allocated and pointers after a destructor cleared them
+        /clang:-fno-delete-null-pointer-checks /clang:-ffp-contract=off
+        /clang:-mcx16 # cmpxchg16b for the lock-free job queue, inline as in MSVC
+        -Wno-unused-command-line-argument -Wno-nonportable-include-path
+        -Wno-pragma-pack -Wno-unknown-pragmas -Wno-switch
+        -ferror-limit=0)
+endif()
 # No global WIN32_LEAN_AND_MEAN / _WINSOCKAPI_: the original build relied on
 # <windows.h> bringing winsock.h (IN_ADDR etc. in WsSocket.h), and _WINSOCKAPI_
 # makes curl.h skip winsock2.h. Winsock ordering conflicts are fixed per file.

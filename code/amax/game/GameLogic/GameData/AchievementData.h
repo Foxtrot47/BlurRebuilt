@@ -8,7 +8,7 @@
 #include <Game\Achievements\AchievementEnums.h>
 #include <ui\Graphics\UISpriteTextureParam.h>
 
-class UI::C_TextureParam;
+namespace UI { class C_TextureParam; }
 struct AmaxCity;
 
 struct StickerData

@@ -7,6 +7,7 @@
 #include "gravity/broadphase/Object.inl"
 #include "gravity/broadphase/DistributionTree.h"
 
+#include "gravity/narrowphase/AxisBox.inl"
 #include "gravity/narrowphase/Shapes.h"
 #include "gravity/narrowphase/CollisionManager.h"
 #include "gravity/narrowphase/SPUManager.h"

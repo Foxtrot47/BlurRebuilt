@@ -28,7 +28,7 @@ public:
 	typedef TreeBuilder<Key, MapItem<Key, Value, Allocator>, Allocator, MultipleElements> Base;
 	using Base::Initialise;
 	using Base::Clear;
-	using Base::InsertionReturnType;
+	using typename Base::InsertionReturnType;
 
 	MultiMap() {}
 	MultiMap(const MultiMap& other) 

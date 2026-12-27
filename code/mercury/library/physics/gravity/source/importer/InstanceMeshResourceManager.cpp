@@ -17,7 +17,7 @@
 namespace Gravity
 {
 
-	C_BaseInstanceMeshNode::C_BaseInstanceMeshNode(Collision::C_TriangleMeshShape* mesh=NULL, const U32 id=0): m_Mesh(mesh), m_Id(id)
+	C_BaseInstanceMeshNode::C_BaseInstanceMeshNode(Collision::C_TriangleMeshShape* mesh, const U32 id): m_Mesh(mesh), m_Id(id)
 	{
 	}
 

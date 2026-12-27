@@ -253,7 +253,7 @@ NOALIAS __forceinline HF32::HF32( const HVecW PCREF w )
 }
 
 /// F32 Cast
-NOALIAS __forceinline HF32::operator const F32() const __restrict
+NOALIAS __forceinline HF32::operator F32() const __restrict
 {
     #if defined( _SPU_ )
     return spu_extract( m_F, VX ); // extract any component, they're all the same

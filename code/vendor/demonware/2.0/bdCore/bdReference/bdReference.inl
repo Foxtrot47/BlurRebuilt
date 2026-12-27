@@ -82,7 +82,7 @@ void bdReference<T>::operator =(T* p)
 
 #ifdef BD_COMPILER_MSVC
 template <typename T> inline 
-typename const bdReference<T>& bdReference<T>::operator =(const bdReference<T>& other) 
+const bdReference<T>& bdReference<T>::operator =(const bdReference<T>& other) 
 {
 	if (&other != this) 
 	{

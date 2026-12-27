@@ -224,7 +224,7 @@ NOALIAS __forceinline HVec2::HVec2( const V128 PCREF src ) :
 }
 
 /// V128 Cast
-NOALIAS __forceinline HVec2::operator const V128 () const __restrict
+NOALIAS __forceinline HVec2::operator V128 () const __restrict
 {
     return m_V;
 }
@@ -239,7 +239,7 @@ NOALIAS __forceinline HVec2::HVec2( const V128 PCREF src )
 }
 
 /// V128 Cast
-NOALIAS __forceinline HVec2::operator const V128 () const __restrict
+NOALIAS __forceinline HVec2::operator V128 () const __restrict
 {
     V128 v;
     v.m_X = m_V[0];
@@ -250,7 +250,7 @@ NOALIAS __forceinline HVec2::operator const V128 () const __restrict
 #endif
 
 /// HVecX Cast
-NOALIAS __forceinline HVec2::operator const HVecX () const
+NOALIAS __forceinline HVec2::operator HVecX () const
 {
     #if defined( _SPU_ )
     HVecX result( UNDEFINED );
@@ -269,7 +269,7 @@ NOALIAS __forceinline HVec2::operator const HVecX () const
 }
 
 /// HVecY Cast
-NOALIAS __forceinline HVec2::operator const HVecY () const
+NOALIAS __forceinline HVec2::operator HVecY () const
 {
     #if defined( _SPU_ )
     HVecY result( UNDEFINED );
@@ -1872,7 +1872,7 @@ NOALIAS __forceinline HVec3::HVec3( MathsStorage::Float3 const * const __restric
 }
 
 /// Cast to Float3
-NOALIAS __forceinline HVec3::operator const MathsStorage::Float3 () const __restrict
+NOALIAS __forceinline HVec3::operator MathsStorage::Float3 () const __restrict
 {
     MathsStorage::Float3 result;
     #if defined( _SPU_ )
@@ -1971,7 +1971,7 @@ template < int T_Precision > NOALIAS __forceinline HVec3::HVec3( MathsStorage::F
 }
 
 /// Cast to Fixed3_S16
-template < int T_Precision > NOALIAS __forceinline HVec3::operator const MathsStorage::Fixed3_S16<T_Precision> () const __restrict
+template < int T_Precision > NOALIAS __forceinline HVec3::operator MathsStorage::Fixed3_S16<T_Precision> () const __restrict
 {
     MathsStorage::Fixed3_S16<T_Precision> result;
     #if defined( _SPU_ )
@@ -2129,7 +2129,7 @@ NOALIAS __forceinline HVec3::HVec3( const V128 src )
 }
 
 /// V128 Cast
-NOALIAS __forceinline HVec3::operator const V128 () const __restrict
+NOALIAS __forceinline HVec3::operator V128 () const __restrict
 {
     return m_V;
 }
@@ -2149,7 +2149,7 @@ NOALIAS __forceinline HVec3::HVec3( const V128 src )
 }
 
 /// V128 Cast
-NOALIAS __forceinline HVec3::operator const V128 () const __restrict
+NOALIAS __forceinline HVec3::operator V128 () const __restrict
 {
     V128 v;
     v.m_X = m_V[0];
@@ -2195,7 +2195,7 @@ NOALIAS __forceinline void HVec3::DebugValidate() const __restrict
 }
 
 /// HVecX Cast
-NOALIAS __forceinline HVec3::operator const HVecX () const __restrict
+NOALIAS __forceinline HVec3::operator HVecX () const __restrict
 {
     #if defined( _SPU_ )
     HVecX result( UNDEFINED );
@@ -2217,7 +2217,7 @@ NOALIAS __forceinline HVec3::operator const HVecX () const __restrict
 }
 
 /// HVecY Cast
-NOALIAS __forceinline HVec3::operator const HVecY () const __restrict
+NOALIAS __forceinline HVec3::operator HVecY () const __restrict
 {
     #if defined( _SPU_ )
     HVecY result( UNDEFINED );
@@ -2239,7 +2239,7 @@ NOALIAS __forceinline HVec3::operator const HVecY () const __restrict
 }
 
 /// HVecZ Cast
-NOALIAS __forceinline HVec3::operator const HVecZ () const __restrict
+NOALIAS __forceinline HVec3::operator HVecZ () const __restrict
 {
     #if defined( _SPU_ )
     HVecZ result( UNDEFINED );
@@ -4926,7 +4926,7 @@ NOALIAS __forceinline HVec4::HVec4( const V128 PCREF src ) :
 }
 
 /// V128 Cast
-NOALIAS __forceinline HVec4::operator const V128 () const __restrict
+NOALIAS __forceinline HVec4::operator V128 () const __restrict
 {
     return m_V;
 }
@@ -4943,7 +4943,7 @@ NOALIAS __forceinline HVec4::HVec4( const V128 PCREF src )
 }
 
 /// V128 Cast
-NOALIAS __forceinline HVec4::operator const V128 () const __restrict
+NOALIAS __forceinline HVec4::operator V128 () const __restrict
 {
     V128 v;
     v.m_X = m_V[0];
@@ -4980,7 +4980,7 @@ NOALIAS __forceinline void HVec4::DebugValidate() const __restrict
 }
 
 /// HVecX Cast
-NOALIAS __forceinline HVec4::operator const HVecX () const __restrict
+NOALIAS __forceinline HVec4::operator HVecX () const __restrict
 {
     #if defined( _SPU_ )
     HVecX result( UNDEFINED );
@@ -4998,7 +4998,7 @@ NOALIAS __forceinline HVec4::operator const HVecX () const __restrict
 }
 
 /// HVecY Cast
-NOALIAS __forceinline HVec4::operator const HVecY () const __restrict
+NOALIAS __forceinline HVec4::operator HVecY () const __restrict
 {
     #if defined( _SPU_ )
     HVecY result( UNDEFINED );
@@ -5016,7 +5016,7 @@ NOALIAS __forceinline HVec4::operator const HVecY () const __restrict
 }
 
 /// HVecZ Cast
-NOALIAS __forceinline HVec4::operator const HVecZ () const __restrict
+NOALIAS __forceinline HVec4::operator HVecZ () const __restrict
 {
     #if defined( _SPU_ )
     HVecZ result( UNDEFINED );
@@ -5034,7 +5034,7 @@ NOALIAS __forceinline HVec4::operator const HVecZ () const __restrict
 }
 
 /// HVecW Cast
-NOALIAS __forceinline HVec4::operator const HVecW () const __restrict
+NOALIAS __forceinline HVec4::operator HVecW () const __restrict
 {
     #if defined( _SPU_ )
     HVecW result( UNDEFINED );
@@ -6912,7 +6912,7 @@ NOALIAS __forceinline C_Vertex::C_Vertex( MathsStorage::Float3 const * const __r
 }
 
 /// Cast to Float3
-NOALIAS __forceinline C_Vertex::operator const MathsStorage::Float3 () const __restrict
+NOALIAS __forceinline C_Vertex::operator MathsStorage::Float3 () const __restrict
 {
     return (MathsStorage::Float3)m_V;
 }
@@ -6926,7 +6926,7 @@ NOALIAS __forceinline C_Vertex::C_Vertex( MathsStorage::Fixed3_S16<T_Precision> 
 
 /// Cast to Fixed3_S16
 template < int T_Precision >
-NOALIAS __forceinline C_Vertex::operator const MathsStorage::Fixed3_S16<T_Precision> () const __restrict
+NOALIAS __forceinline C_Vertex::operator MathsStorage::Fixed3_S16<T_Precision> () const __restrict
 {
     return (MathsStorage::Fixed3_S16<T_Precision>)m_V;
 }
@@ -6954,7 +6954,7 @@ NOALIAS __forceinline C_Vertex::operator const MathsStorage::Fixed3_S16<T_Precis
 
 /// HVec3 Cast
 //FORCE_INLINE
-//C_Vertex::operator const HVec3 () const
+//C_Vertex::operator HVec3 () const
 //{
 //    return m_V;
 //}
@@ -7479,7 +7479,7 @@ NOALIAS __forceinline C_Vector::C_Vector( MathsStorage::Float3 const * const __r
 }
 
 /// Cast to Float3
-NOALIAS __forceinline C_Vector::operator const MathsStorage::Float3 () const __restrict
+NOALIAS __forceinline C_Vector::operator MathsStorage::Float3 () const __restrict
 {
     return (MathsStorage::Float3)m_V;
 }
@@ -7493,7 +7493,7 @@ NOALIAS __forceinline C_Vector::C_Vector( MathsStorage::Fixed3_S16<T_Precision> 
 
 /// Cast to Fixed3_S16
 template < int T_Precision >
-NOALIAS __forceinline C_Vector::operator const MathsStorage::Fixed3_S16<T_Precision> () const __restrict
+NOALIAS __forceinline C_Vector::operator MathsStorage::Fixed3_S16<T_Precision> () const __restrict
 {
     return (MathsStorage::Fixed3_S16<T_Precision>)m_V;
 }
@@ -7521,7 +7521,7 @@ NOALIAS __forceinline C_Vector::operator const MathsStorage::Fixed3_S16<T_Precis
 
 /// HVec3 Cast
 //FORCE_INLINE
-//C_Vector::operator const HVec3 () const
+//C_Vector::operator HVec3 () const
 //{
 //    return m_V;
 //}
@@ -8085,7 +8085,7 @@ NOALIAS __forceinline C_Normal::C_Normal( MathsStorage::Float3 const * const __r
 }
 
 /// Cast to Float3
-NOALIAS __forceinline C_Normal::operator const MathsStorage::Float3 () const __restrict
+NOALIAS __forceinline C_Normal::operator MathsStorage::Float3 () const __restrict
 {
     return (MathsStorage::Float3)m_V;
 }
@@ -8099,7 +8099,7 @@ NOALIAS __forceinline C_Normal::operator const MathsStorage::Float3 () const __r
 
 /// HVec3 Cast
 //FORCE_INLINE
-//C_Normal::operator const HVec3 () const
+//C_Normal::operator HVec3 () const
 //{
 //    return m_V;
 //}
@@ -8496,7 +8496,7 @@ NOALIAS __forceinline C_Normalised::C_Normalised( const C_Normal PCREF normal, c
 }
 
 /// C_Normal Cast
-NOALIAS __forceinline C_Normalised::operator const C_Normal () const __restrict
+NOALIAS __forceinline C_Normalised::operator C_Normal () const __restrict
 {
     return m_Normal;
 }
@@ -8589,7 +8589,7 @@ NOALIAS __forceinline C_Trilinear::C_Trilinear( const F32* xyz ) :
 }
 
 /// HVec3 Cast
-NOALIAS __forceinline C_Trilinear::operator const HVec3 () const __restrict
+NOALIAS __forceinline C_Trilinear::operator HVec3 () const __restrict
 {
     return m_V;
 }
@@ -8694,7 +8694,7 @@ NOALIAS __forceinline C_Areal::C_Areal( const C_Trilinear PCREF trilinear, const
 }
 
 /// HVec3 Cast
-NOALIAS __forceinline C_Areal::operator const HVec3 () const __restrict
+NOALIAS __forceinline C_Areal::operator HVec3 () const __restrict
 {
     return m_V;
 }

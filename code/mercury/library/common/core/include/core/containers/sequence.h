@@ -108,7 +108,7 @@ public:
 
 	const T& operator*() const {return *iterator;}
 #ifndef __GNUC__
-	typename const Container::ConstIterator& operator->() const {return iterator;}
+	const typename Container::ConstIterator& operator->() const {return iterator;}
 #endif
 	const ConstructFrom Pointer() {return iterator.Pointer();}
 	typename Container::ConstIterator& Iterator() {return Iterator;}

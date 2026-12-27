@@ -458,9 +458,9 @@ public:
 
 		return MVector<typename CrossProductType<Vector1, Vector2>::Result>
 		(
-			v1.At<1>() * v2.At<2>() - v1.At<2>() * v2.At<1>(),
-			-v1.At<0>() * v2.At<2>() + v1.At<2>() * v2.At<0>(),
-			v1.At<0>() * v2.At<1>() - v1.At<1>() * v2.At<0>()
+			v1.template At<1>() * v2.template At<2>() - v1.template At<2>() * v2.template At<1>(),
+			-v1.template At<0>() * v2.template At<2>() + v1.template At<2>() * v2.template At<0>(),
+			v1.template At<0>() * v2.template At<1>() - v1.template At<1>() * v2.template At<0>()
 		);
 	}
 

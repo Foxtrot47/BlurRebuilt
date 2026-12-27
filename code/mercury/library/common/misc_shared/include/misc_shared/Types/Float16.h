@@ -19,7 +19,7 @@ public:
 	F16(const F32 f32In);
 
 	// operator to cast to an F32
-    operator const F32() const;
+    operator F32() const;
 
 	F16& operator = (const F32 f32In);
 

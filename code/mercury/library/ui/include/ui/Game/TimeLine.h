@@ -179,7 +179,7 @@ public:
 		class C_Modifier : public I_Modifier
 		{
 		public:
-			C_Modifier( _Type* t, C_HasChanged& hc = NULL ) :
+			C_Modifier( _Type* t, const C_HasChanged& hc = C_HasChanged() ) :
 				m_pComponent( t ), 
 				m_HasChanged( hc )
 			{

@@ -51,7 +51,7 @@ void *XMEMSET(void *s, int c, size_t n);
 #endif
 
 /* detect amd64 */
-#if defined(__x86_64__)
+#if defined(__x86_64__) && !defined(_MSC_VER) /* [Blur2PC][Clang] clang-cl defines it too, but long is 32-bit on Windows */
    #define ENDIAN_LITTLE
    #define ENDIAN_64BITWORD
    #define LTC_FAST

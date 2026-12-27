@@ -38,7 +38,7 @@ public:
 	typedef TreeBuilder<Key, MapItem<Key, Value, Allocator>, Allocator, UniqueElements> Base;
 	using Base::Initialise;
 	using Base::Clear;
-	using Base::InsertionReturnType;
+	using typename Base::InsertionReturnType;
 
 	Map() {}
 	Map(const Map& other) 

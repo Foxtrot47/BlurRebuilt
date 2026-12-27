@@ -28,7 +28,7 @@ struct CubemapZone
 				v.Z() > -1.f && v.Z() < 1.f);			
 	}
 
-	operator const Maths::C_AxisBox () const
+	operator Maths::C_AxisBox () const
 	{
 		Maths::C_AxisBox box;
 		Maths::HMat43 _mtx = mtx.InverseRotTrans();

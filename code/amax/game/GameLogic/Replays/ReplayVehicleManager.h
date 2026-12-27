@@ -22,11 +22,6 @@ namespace Game
 	class C_MemChunk;
 }
 
-namespace RacingPhysics
-{
-	struct Vehicle::CompressedNetworkState;
-}
-
 
 namespace Game
 {

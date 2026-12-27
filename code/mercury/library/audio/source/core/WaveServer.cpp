@@ -56,10 +56,11 @@ Audio::Core::WaveStreamLoadingThread::WaveStreamLoadingThread(U32 u32StackSize, 
 }
 
 
+extern MT::Event AudioStreamingEvent; // [Blur2PC][Clang] global: a block-scope extern would name Audio::Core's
+
 void Audio::Core::WaveStreamLoadingThread::Execute(void* pVoid)
 {
-	extern MT::Event AudioStreamingEvent;
-	AudioStreamingEvent.Wait();
+	::AudioStreamingEvent.Wait();
 	while (1)
 	{
 		AUDIO_PERF_BEGIN_EVENT("Audio.WaveServer.WaveServerThreadUpdate");

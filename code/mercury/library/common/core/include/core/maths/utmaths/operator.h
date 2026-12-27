@@ -97,7 +97,7 @@ class SumOperator : public LinearOperator<Vector1, Vector2>
 {
 public:
 	template <int I>
-	static typename LinearOperator<Vector1,Vector2>::DataType At(Vector1 p1, Vector2 p2) {return p1.At<I>() + p2.At<I>();}
+	static typename LinearOperator<Vector1,Vector2>::DataType At(Vector1 p1, Vector2 p2) {return p1.template At<I>() + p2.template At<I>();}
 };
 
 // Subtraction
@@ -106,7 +106,7 @@ class DifferenceOperator : public LinearOperator<Vector1, Vector2>
 {
 public:
 	template <int I>
-	static typename LinearOperator<Vector1,Vector2>::DataType At(Vector1 p1, Vector2 p2) {return p1.At<I>() - p2.At<I>();}
+	static typename LinearOperator<Vector1,Vector2>::DataType At(Vector1 p1, Vector2 p2) {return p1.template At<I>() - p2.template At<I>();}
 };
 
 // Compare
@@ -115,7 +115,7 @@ class CompareOperator : public LinearOperator<Vector1, Vector2>
 {
 public:
 	template <int I>
-	static typename LinearOperator<Vector1,Vector2>::DataType At(Vector1 p1, Vector2 p2) {return p1.At<I>() == p2.At<I>();}
+	static typename LinearOperator<Vector1,Vector2>::DataType At(Vector1 p1, Vector2 p2) {return p1.template At<I>() == p2.template At<I>();}
 };
 
 // Multiply
@@ -127,7 +127,7 @@ public:
 	const static int SIZE = UT_SCR(Vector)::SIZE; // return a vector of the same size
 
 	template <int I>
-	static DataType At(Vector p1, Scalar p2) {return p1.At<I>() * p2;}
+	static DataType At(Vector p1, Scalar p2) {return p1.template At<I>() * p2;}
 };
 
 // Divide
@@ -139,7 +139,7 @@ public:
 	const static int SIZE = UT_SCR(Vector)::SIZE; // return a vector of the same size
 
 	template <int I>
-	static DataType At(Vector p1, Scalar p2) {return p1.At<I>() / p2;}
+	static DataType At(Vector p1, Scalar p2) {return p1.template At<I>() / p2;}
 };
 
 // Dot product
@@ -151,7 +151,7 @@ public:
 	const static int SIZE = 1;
 
 	template <int I>
-	static DataType At(Vector1 p1, Vector2 p2) {return p1.At<I>() * p2.At<I>();}
+	static DataType At(Vector1 p1, Vector2 p2) {return p1.template At<I>() * p2.template At<I>();}
 
 private:
 	BIZ_STATIC_ASSERT2(UT_SCR(Vector1)::SIZE == UT_SCR(Vector2)::SIZE, MustBeSameSize);
@@ -166,7 +166,7 @@ public:
 	const static int SIZE = UT_SCR(Vector)::SIZE; // return a vector of the same size
 
 	template <int I>
-	static DataType At(Vector p) {return -p.At<I>();}
+	static DataType At(Vector p) {return -p.template At<I>();}
 };
 
 //////////////////////////////////////////////////////////////////

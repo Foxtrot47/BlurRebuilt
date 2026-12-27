@@ -337,10 +337,7 @@ namespace RenderingData
 
 			SHHD_3N() {}
 
-			SHHD_3N(float x_, float y_, float z_) : data(0),
-													x((S32) (x_ * 1023.0f)), 
-													y((S32) (y_ * 1023.0f)), 
-													z((S32) (z_ * 511.0f)) {}
+			SHHD_3N(float x_, float y_, float z_) : data(0) {x = (S32) (x_ * 1023.0f); y = (S32) (y_ * 1023.0f); z = (S32) (z_ * 511.0f);}
 
 			float X() const {return ((float) x) / 1023.0f;}
 			float Y() const {return ((float) y) / 1023.0f;}
@@ -373,10 +370,7 @@ namespace RenderingData
 
 			SDDD_3N() {}
 
-			SDDD_3N(float x_, float y_, float z_) : data(0),
-													x((S32) (x_ * 511.0f)), 
-													y((S32) (y_ * 511.0f)), 
-													z((S32) (z_ * 511.0f)) {}
+			SDDD_3N(float x_, float y_, float z_) : data(0) {x = (S32) (x_ * 511.0f); y = (S32) (y_ * 511.0f); z = (S32) (z_ * 511.0f);}
 
 			float X() const {return ((float) x) / 511.0f;}
 			float Y() const {return ((float) y) / 511.0f;}

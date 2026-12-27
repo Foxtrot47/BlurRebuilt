@@ -24,7 +24,7 @@ public:
     NOALIAS __forceinline /*explicit*/ C_Quaternion( const Quaternion& q );
     
     /// New Maths Quaternion Cast
-    NOALIAS __forceinline operator const Quaternion() const __restrict;
+    NOALIAS __forceinline operator Quaternion() const __restrict;
     
     /// Default Constructor
     NOALIAS __forceinline C_Quaternion();
@@ -63,16 +63,16 @@ public:
     NOALIAS __forceinline explicit C_Quaternion( const HMat33& matrix );
     
     /// Cast to HVec4
-    NOALIAS __forceinline operator const HVec4() const __restrict;
+    NOALIAS __forceinline operator HVec4() const __restrict;
     
     /// Cast to HMat33 Rotation Matrix - REPLACE with HMat33 Constructor from Quaternion?
-    NOALIAS __forceinline operator const HMat33 () const __restrict;
+    NOALIAS __forceinline operator HMat33 () const __restrict;
 
 	template < int T_Precision >
 	NOALIAS __forceinline explicit C_Quaternion( const MathsStorage::Fixed4_S16<T_Precision>* const src );
 	
 	template < int T_Precision >
-	NOALIAS __forceinline operator const MathsStorage::Fixed4_S16<T_Precision> () const __restrict;
+	NOALIAS __forceinline operator MathsStorage::Fixed4_S16<T_Precision> () const __restrict;
       
     /// Read from Stream
     template < typename T_Stream > __forceinline void Deserialise( T_Stream& stream ) __restrict;

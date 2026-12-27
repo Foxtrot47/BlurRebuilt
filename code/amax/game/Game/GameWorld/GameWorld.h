@@ -308,7 +308,7 @@ public:
 
 	Gravity::C_ExternalConstants&				GetPhysicsExternalConstants();
 
-	void										SetSunDirection( Maths::HVec3 PCREF sunDir ) { m_SunDirection = sunDir; }// temporary, this needs to be replaced with better scene settings
+	void										SetSunDirection( const Maths::HVec3 PCREF sunDir ) { m_SunDirection = sunDir; }// temporary, this needs to be replaced with better scene settings
 
 	void										SetReflectionBlur( F32 blurX, F32 blurY, F32 desviation);
 	void										SetLevelLightFlareParams(const C_LightFlareSettings& lightFlareSettings);

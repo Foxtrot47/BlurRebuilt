@@ -346,7 +346,7 @@ public:
     /// Copy Assignment
     NOALIAS __forceinline const Scalar_Bool& operator = ( const Scalar_Bool& copy ) __attribute__(( always_inline ));
     
-    NOALIAS __forceinline operator const bool () const __restrict __attribute__(( const, always_inline ));
+    NOALIAS __forceinline operator bool () const __restrict __attribute__(( const, always_inline ));
     
     #if defined( _SPU_ )
     vector unsigned int     m_V;
@@ -470,7 +470,7 @@ public:
     NOALIAS __forceinline const Vec4Bool& operator = ( const Vec4Bool& src ) __attribute__(( always_inline ));
     
     /// Cast to Vec4Bool
-    NOALIAS __forceinline operator const Vec4Bool () const __attribute__(( always_inline ));
+    NOALIAS __forceinline operator Vec4Bool () const __attribute__(( always_inline ));
     
     
     #if defined( _SPU_ )
@@ -530,7 +530,7 @@ public:
     NOALIAS __forceinline const Vec4Bool& operator = ( const Vec4Bool& src ) __attribute__(( always_inline ));
     
     /// Cast to Vec4Bool
-    NOALIAS __forceinline operator const Vec4Bool () const __attribute__(( always_inline ));
+    NOALIAS __forceinline operator Vec4Bool () const __attribute__(( always_inline ));
     
     
     #if defined( _SPU_ )

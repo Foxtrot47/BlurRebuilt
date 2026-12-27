@@ -65,7 +65,7 @@ public:
         #endif
     }
     
-    NOALIAS __forceinline operator const Vec4F32() const __restrict
+    NOALIAS __forceinline operator Vec4F32() const __restrict
     {
         Vec4F32 result;
         #if defined( _SIMD_ )
@@ -123,13 +123,13 @@ public:
     NOALIAS __forceinline explicit HVec2( const V128 PCREF src );
     
 	 /// V128 Cast
-    NOALIAS __forceinline operator const V128 () const __restrict;
+    NOALIAS __forceinline operator V128 () const __restrict;
     
     /// HVecX Cast
-    NOALIAS __forceinline operator                    const HVecX () const;
+    NOALIAS __forceinline operator                    HVecX () const;
     
     /// HVecY Cast
-    NOALIAS __forceinline operator                    const HVecY () const;
+    NOALIAS __forceinline operator                    HVecY () const;
     
     /// Copy Assignment
     NOALIAS __forceinline const HVec2&                operator = ( const HVec2& copy );
@@ -395,7 +395,7 @@ public:
     }
     
     /// Vec4F32 Cast
-    NOALIAS __forceinline operator const Vec4F32() const __restrict
+    NOALIAS __forceinline operator Vec4F32() const __restrict
     {
         Vec4F32 result;
         #if defined( _SIMD_ )
@@ -409,7 +409,7 @@ public:
     }
     
     /// Vector3 Cast
-    NOALIAS __forceinline operator const Vector3() const __restrict
+    NOALIAS __forceinline operator Vector3() const __restrict
     {
         Vector3 result;
         #if defined( _SIMD_ )
@@ -423,7 +423,7 @@ public:
     }
     
     /// Point3 Cast
-    NOALIAS __forceinline operator const Point3() const __restrict
+    NOALIAS __forceinline operator Point3() const __restrict
     {
         Point3 result;
         #if defined( _SIMD_ )
@@ -437,7 +437,7 @@ public:
     }
     
     /// Normal3 Cast
-    NOALIAS __forceinline operator const Normal3() const __restrict
+    NOALIAS __forceinline operator Normal3() const __restrict
     {
         HVec3 normal( *this );
         normal.Normalise();
@@ -510,7 +510,7 @@ public:
     NOALIAS __forceinline explicit HVec3( MathsStorage::Float3 const * pStorage );
     
     /// Cast to Float3
-    NOALIAS __forceinline operator const MathsStorage::Float3 () const __restrict;
+    NOALIAS __forceinline operator MathsStorage::Float3 () const __restrict;
     
     /// Explicit Constructor from U16 x, y, z
     NOALIAS __forceinline explicit HVec3( U16 const * const __restrict pXYZ );
@@ -521,7 +521,7 @@ public:
     
     /// Cast to Fixed3_S16
     template < int T_Precision >
-    NOALIAS __forceinline operator const MathsStorage::Fixed3_S16<T_Precision> () const __restrict;
+    NOALIAS __forceinline operator MathsStorage::Fixed3_S16<T_Precision> () const __restrict;
     
     /// Selector Constructor: Copies selector masks
     NOALIAS __forceinline HVec3( const Vector3_Bool PCREF selector );
@@ -542,13 +542,13 @@ public:
     NOALIAS __forceinline void                  DebugValidate() const __restrict;
     
     /// HVecX Cast
-    NOALIAS __forceinline operator              const HVecX () const __restrict;
+    NOALIAS __forceinline operator              HVecX () const __restrict;
     
     /// HVecY Cast
-    NOALIAS __forceinline operator              const HVecY () const __restrict;
+    NOALIAS __forceinline operator              HVecY () const __restrict;
     
     /// HVecZ Cast
-    NOALIAS __forceinline operator              const HVecZ () const __restrict;
+    NOALIAS __forceinline operator              HVecZ () const __restrict;
     
     /// Copy Assignment
     NOALIAS __forceinline const HVec3&          operator = ( const HVec3& copy );
@@ -906,7 +906,7 @@ public:
     NOALIAS __forceinline explicit HVec3( const V128 src );
     
     /// V128 Cast
-    NOALIAS __forceinline operator const V128 () const __restrict;
+    NOALIAS __forceinline operator V128 () const __restrict;
     
 public:
 
@@ -956,7 +956,7 @@ public:
         #endif
     }
     
-    NOALIAS __forceinline operator const Vec4F32() const __restrict
+    NOALIAS __forceinline operator Vec4F32() const __restrict
     {
         Vec4F32 result;
         #if defined( _SIMD_ )
@@ -1022,22 +1022,22 @@ public:
     NOALIAS __forceinline explicit HVec4( const V128 PCREF src );
     
     /// V128 Cast
-    NOALIAS __forceinline operator const V128 () const __restrict;
+    NOALIAS __forceinline operator V128 () const __restrict;
     
     /// Validate that elements are all finite
     NOALIAS __forceinline void                  DebugValidate() const __restrict;
     
     /// HVecX Cast
-    NOALIAS __forceinline operator              const HVecX () const __restrict;
+    NOALIAS __forceinline operator              HVecX () const __restrict;
     
     /// HVecY Cast
-    NOALIAS __forceinline operator              const HVecY () const __restrict;
+    NOALIAS __forceinline operator              HVecY () const __restrict;
     
     /// HVecZ Cast
-    NOALIAS __forceinline operator              const HVecZ () const __restrict;
+    NOALIAS __forceinline operator              HVecZ () const __restrict;
     
     /// HVecW Cast
-    NOALIAS __forceinline operator              const HVecW () const __restrict;
+    NOALIAS __forceinline operator              HVecW () const __restrict;
     
     /// Copy Assignment
     NOALIAS __forceinline const HVec4&          operator = ( const HVec4& copy );
@@ -1319,7 +1319,7 @@ public:
     }
     
     /// Vec4F32 Cast
-    NOALIAS __forceinline operator const Vec4F32() const __restrict
+    NOALIAS __forceinline operator Vec4F32() const __restrict
     {
         Vec4F32 result;
         #if defined( _SIMD_ )
@@ -1346,7 +1346,7 @@ public:
     }
     
     /// Point3 Cast
-    NOALIAS __forceinline operator const Point3() const __restrict
+    NOALIAS __forceinline operator Point3() const __restrict
     {
         Point3 result;
         #if defined( _SIMD_ )
@@ -1396,7 +1396,7 @@ public:
     NOALIAS __forceinline explicit C_Vertex( MathsStorage::Float3 const * pStorage );
     
     /// Cast to Float3
-    NOALIAS __forceinline operator const MathsStorage::Float3 () const __restrict;
+    NOALIAS __forceinline operator MathsStorage::Float3 () const __restrict;
     
     /// Explicit Constructor from Fixed3_S16 ptr
     template < int T_Precision >
@@ -1404,7 +1404,7 @@ public:
     
     /// Cast to Fixed3_S16
     template < int T_Precision >
-    NOALIAS __forceinline operator const MathsStorage::Fixed3_S16<T_Precision> () const __restrict;
+    NOALIAS __forceinline operator MathsStorage::Fixed3_S16<T_Precision> () const __restrict;
     
     /// Copy Assignment
     NOALIAS __forceinline const C_Vertex       operator = ( const C_Vertex& copy );
@@ -1632,7 +1632,7 @@ public:
     }
     
     /// Vec4F32 Cast
-    NOALIAS __forceinline operator const Vec4F32() const __restrict
+    NOALIAS __forceinline operator Vec4F32() const __restrict
     {
         Vec4F32 result;
         #if defined( _SIMD_ )
@@ -1659,7 +1659,7 @@ public:
     }
     
     /// Normal3 Cast
-    NOALIAS __forceinline operator const Normal3() const __restrict
+    NOALIAS __forceinline operator Normal3() const __restrict
     {
         Normal3 result;
         #if defined( _SIMD_ )
@@ -1736,7 +1736,7 @@ public:
     NOALIAS __forceinline explicit C_Normal( MathsStorage::Float3 const * pStorage );
     
     /// Cast to Float3
-    NOALIAS __forceinline operator const MathsStorage::Float3 () const __restrict;
+    NOALIAS __forceinline operator MathsStorage::Float3 () const __restrict;
     
     /// Selector Constructor: Selects fields from the inputs based on the selector mask: result = ( selector ? a : b )
     //C_Normal( const Vector3_Bool& selector, const C_Normal a, const C_Normal b );
@@ -1850,7 +1850,7 @@ public:
     }
     
     /// Vec4F32 Cast
-    NOALIAS __forceinline operator const Vec4F32() const __restrict
+    NOALIAS __forceinline operator Vec4F32() const __restrict
     {
         Vec4F32 result;
         #if defined( _SIMD_ )
@@ -1877,7 +1877,7 @@ public:
     }
     
     /// Vector3 Cast
-    NOALIAS __forceinline operator const Vector3() const __restrict
+    NOALIAS __forceinline operator Vector3() const __restrict
     {
         Vector3 result;
         #if defined( _SIMD_ )
@@ -1927,7 +1927,7 @@ public:
     NOALIAS __forceinline explicit C_Vector( MathsStorage::Float3 const * pStorage );
     
     /// Cast to Float3
-    NOALIAS __forceinline operator const MathsStorage::Float3 () const __restrict;
+    NOALIAS __forceinline operator MathsStorage::Float3 () const __restrict;
     
     /// Explicit Constructor from Fixed3_S16 ptr
     template < int T_Precision >
@@ -1935,7 +1935,7 @@ public:
     
     /// Cast to Fixed3_S16
     template < int T_Precision >
-    NOALIAS __forceinline operator const MathsStorage::Fixed3_S16<T_Precision> () const __restrict;
+    NOALIAS __forceinline operator MathsStorage::Fixed3_S16<T_Precision> () const __restrict;
     
     /// Copy Assignment
     NOALIAS __forceinline const C_Vector       operator = ( const C_Vector& copy );
@@ -2292,7 +2292,7 @@ public:
     NOALIAS __forceinline C_Normalised( const C_Normal PCREF normal, const HF32 PCREF length, const HF32 PCREF length2, const HF32 PCREF rcpLength );
     
     /// C_Normal Cast
-    NOALIAS __forceinline operator const C_Normal () const __restrict;
+    NOALIAS __forceinline operator C_Normal () const __restrict;
     
     /// Normal Accessor
     NOALIAS __forceinline const C_Normal      Normal() const __restrict;
@@ -2350,7 +2350,7 @@ public:
     NOALIAS __forceinline explicit C_Trilinear( const F32* xyz );
     
     /// HVec3 Cast
-    NOALIAS __forceinline operator const HVec3 () const __restrict;
+    NOALIAS __forceinline operator HVec3 () const __restrict;
     
     /// Accessor: Alpha
     NOALIAS __forceinline const HF32                  Alpha() const __restrict;
@@ -2413,7 +2413,7 @@ public:
     NOALIAS __forceinline C_Areal( const C_Trilinear PCREF trilinear, const HVec3 PCREF trilinearToAreal );
     
     /// HVec3 Cast
-    NOALIAS __forceinline operator const HVec3 () const __restrict;
+    NOALIAS __forceinline operator HVec3 () const __restrict;
     
     /// Accessor: Alpha
     NOALIAS __forceinline const HF32                  Alpha() const __restrict;

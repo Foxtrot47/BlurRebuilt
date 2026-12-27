@@ -59,7 +59,7 @@ namespace Gravity
 	Debug::Logger &g_Log = Debug::GetLogger("gravity.import");
 
 	C_ImportSceneStaticInstance::C_ImportSceneStaticInstance( C_Scene* pScene, C_ImportScene* pImportScene, 
-		const Maths::HVec3 PCREF desiredSize, const Maths::HVec3 PCREF maxCellSize, Maths::HF32 PCREF fluidDepth) : 
+		const Maths::HVec3 PCREF desiredSize, const Maths::HVec3 PCREF maxCellSize, const Maths::HF32 PCREF fluidDepth) : 
 	m_DesiredSize(desiredSize), m_MaxCellSize(maxCellSize), m_FluidDepth(fluidDepth)
 	{
 		MEMORY_TRACKER_PUSH("gravity.m_pPhysicsStaticInstance");
@@ -76,7 +76,7 @@ namespace Gravity
 	}
 
 	C_ImportSceneStaticInstance::C_ImportSceneStaticInstance( C_Scene* pScene, C_ImportScene* pImportScene, const Maths::HVec3 PCREF desiredSize,
-		const Maths::HVec3 PCREF maxCellSize, const Collision::C_CollisionFilter* pFilter, const Collision::C_CollisionFilter* pFluidFilter, Maths::HF32 PCREF fluidDepth) : 
+		const Maths::HVec3 PCREF maxCellSize, const Collision::C_CollisionFilter* pFilter, const Collision::C_CollisionFilter* pFluidFilter, const Maths::HF32 PCREF fluidDepth) : 
 	m_DesiredSize(desiredSize), m_MaxCellSize(maxCellSize), m_FluidDepth(fluidDepth)
 	{
 		MEMORY_TRACKER_PUSH("gravity.m_pPhysicsStaticInstance");

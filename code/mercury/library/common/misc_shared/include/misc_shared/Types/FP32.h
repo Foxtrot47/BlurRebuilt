@@ -38,9 +38,9 @@ public:
 	void operator -= (const F64& rhs);
 	void operator -= (const FP32& rhs);
 	
-	operator const S32 () const __restrict; // JASOND: Intel compiler requires declaration & definition to be identical
-	operator const F32 () const __restrict;
-	operator const F64 () const __restrict;
+	operator S32 () const __restrict; // JASOND: Intel compiler requires declaration & definition to be identical
+	operator F32 () const __restrict;
+	operator F64 () const __restrict;
 private:
 	S32 v;
 };
@@ -153,19 +153,19 @@ FORCE_INLINE void FP32::operator -= (const F64& rhs)
 	v -= t.v;
 };
 
-FORCE_INLINE FP32::operator const F32() const __restrict
+FORCE_INLINE FP32::operator F32() const __restrict
 {
 	F32 a = (F32)(v >> 16);
 	F32 b = (F32)(v & 0xffff)/65536.f;
 	return a + b;
 };
 
-FORCE_INLINE FP32::operator const S32() const __restrict
+FORCE_INLINE FP32::operator S32() const __restrict
 {
 	return (v >> 16);
 };
 
-FORCE_INLINE FP32::operator const F64() const __restrict
+FORCE_INLINE FP32::operator F64() const __restrict
 {
 	F64 a = (F64)(v >> 16);
 	F64 b = (F64)(v & 0xffff)/65536.;

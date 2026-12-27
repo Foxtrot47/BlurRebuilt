@@ -109,7 +109,7 @@ public:
 			m_AxisBox.UpdateExtents(Maths::C_Vertex(Maths::HVec3((i&1)?-radius:radius,(i&2)?-radius:radius,(i&4)?-radius:radius) + centre));
 	}
 
-	operator const Maths::C_AxisBox () const
+	operator Maths::C_AxisBox () const
 	{
 		return m_AxisBox;
 	}

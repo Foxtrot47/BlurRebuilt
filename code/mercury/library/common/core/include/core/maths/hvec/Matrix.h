@@ -29,7 +29,7 @@ public:
     NOALIAS __forceinline RotX( const HF32 PCREF a );
     
     /// HF32 Cast
-    NOALIAS __forceinline operator const HF32 () const __restrict;
+    NOALIAS __forceinline operator HF32 () const __restrict;
     
 //private:
     HF32    m_AngleR;
@@ -45,7 +45,7 @@ public:
     NOALIAS __forceinline RotY( const HF32 PCREF a );
     
     /// HF32 Cast
-    NOALIAS __forceinline operator const HF32 () const __restrict;
+    NOALIAS __forceinline operator HF32 () const __restrict;
     
 //private:
     HF32    m_AngleR;
@@ -61,7 +61,7 @@ public:
     NOALIAS __forceinline RotZ( const HF32 PCREF a );
     
     /// HF32 Cast
-    NOALIAS __forceinline operator const HF32 () const __restrict;
+    NOALIAS __forceinline operator HF32 () const __restrict;
     
 //private:
     HF32    m_AngleR;
@@ -113,7 +113,7 @@ public:
     NOALIAS __forceinline C_MatrixScale( const HF32 PCREF sx, const HF32 PCREF sy, const HF32 PCREF sz );
     
     /// Cast operators
-    NOALIAS __forceinline operator const HVec3 () const __restrict;
+    NOALIAS __forceinline operator HVec3 () const __restrict;
     
     /// Assignment operators
     NOALIAS __forceinline void          operator = ( const HVec3 PCREF scale ) __restrict;
@@ -144,7 +144,7 @@ public:
     NOALIAS __forceinline C_MatrixRotateRPH( const HF32 PCREF r, const HF32 PCREF p, const HF32 PCREF h );
     
     /// Cast operators
-    NOALIAS __forceinline operator const HVec3 () const __restrict;
+    NOALIAS __forceinline operator HVec3 () const __restrict;
     
     /// Assignment operators
     NOALIAS __forceinline void            operator = ( const HVec3 PCREF rotate ) __restrict;
@@ -175,7 +175,7 @@ public:
     NOALIAS __forceinline C_MatrixRotatePHR( const HF32 PCREF p, const HF32 PCREF h, const HF32 PCREF r );
     
     /// Cast operators
-    NOALIAS __forceinline operator const HVec3 () const __restrict;
+    NOALIAS __forceinline operator HVec3 () const __restrict;
     
     /// Assignment operators
     NOALIAS __forceinline void            operator = ( const HVec3 PCREF rotate ) __restrict;
@@ -206,7 +206,7 @@ public:
     NOALIAS __forceinline C_MatrixTranslate( const HF32 PCREF tx, const HF32 PCREF ty, const HF32 PCREF tz );
     
     /// Cast operators
-    NOALIAS __forceinline operator const HVec3 () const __restrict;
+    NOALIAS __forceinline operator HVec3 () const __restrict;
     
     /// Assignment operators
     NOALIAS __forceinline void            operator = ( const HVec3 PCREF translate ) __restrict;
@@ -337,7 +337,7 @@ public:
     }
     
     /// Mat33 Cast
-    NOALIAS __forceinline operator const Mat33() const __restrict
+    NOALIAS __forceinline operator Mat33() const __restrict
     {
         Mat33 result;
         #if defined( _SPU_ ) || defined( _PPU_ ) || defined( _SSE_ )
@@ -430,7 +430,7 @@ public:
     #if ( DIRECT3D_VERSION >= 0x0900 )
     
     /// Cast to D3DMATRIX
-    NOALIAS __forceinline operator const D3DMATRIX () const;
+    NOALIAS __forceinline operator D3DMATRIX () const;
     
     #endif
     
@@ -621,7 +621,7 @@ public:
     }
     
     /// Mat43 Cast
-    NOALIAS __forceinline operator const Mat43() const __restrict
+    NOALIAS __forceinline operator Mat43() const __restrict
     {
         Mat43 result;
         #if defined( _SPU_ ) || defined( _PPU_ )
@@ -721,7 +721,7 @@ public:
     #if ( DIRECT3D_VERSION >= 0x0900 )
     
     /// Convert to D3DMATRIX
-    NOALIAS __forceinline operator const D3DMATRIX () const __restrict;
+    NOALIAS __forceinline operator D3DMATRIX () const __restrict;
     
     #endif
     
@@ -857,7 +857,7 @@ public:
     }
     
     /// Mat44 Cast
-    NOALIAS __forceinline operator const Mat44() const __restrict
+    NOALIAS __forceinline operator Mat44() const __restrict
     {
         Mat44 result;
         #if defined( _SPU_ ) || defined( _PPU_ ) || defined( _SSE_ )
@@ -944,7 +944,7 @@ public:
     #if ( DIRECT3D_VERSION >= 0x0900 )
     
     /// Cast to D3DMATRIX
-    NOALIAS __forceinline operator const D3DMATRIX () const __restrict;
+    NOALIAS __forceinline operator D3DMATRIX () const __restrict;
     
     #endif
     

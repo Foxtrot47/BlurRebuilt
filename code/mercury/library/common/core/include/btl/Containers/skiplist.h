@@ -257,7 +257,7 @@ class SkipListSet : public SkipListBuilder<Key, SetItem<Key, Allocator>, Allocat
 {
 public:
 	typedef SkipListBuilder<Key, SetItem<Key, Allocator>, Allocator, UniqueElements> Base;
-	using Base::InsertionReturnType;
+	using typename Base::InsertionReturnType;
 	using Base::Clear;
 
 	SkipListSet() {}

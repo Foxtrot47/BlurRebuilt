@@ -164,7 +164,7 @@ private:
 
 	/// templated function to apply bindings to either a vertex or pixel shader
 	template<typename T, int dirty>
-	void FXApplyBindings(Effect* effect, Btl::Vector<FunctionBinding> *pBindings, S32 iShaderType, S32 iOffset);
+	void FXApplyBindings(Effect* effect, Btl::Vector<FunctionBinding> *pBindings, S32 iShaderType, S32 iOffset = 0);
 
 	/// patch pixel shader parameters
 	void PatchPixelShaderConstants(Effect* effect, Btl::Vector<FunctionBinding> *pBindings, S32 iShaderType);

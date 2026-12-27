@@ -879,7 +879,7 @@ void Context::ApplyBinding(SharedParameter *pBinding)
 
 /// templated function to apply bindings to either a vertex or pixel shader
 template<typename T, int dirty>
-void Context::FXApplyBindings(Effect* effect, Btl::Vector<FunctionBinding> *pBindings, int iShaderType, int iOffset=0)
+void Context::FXApplyBindings(Effect* effect, Btl::Vector<FunctionBinding> *pBindings, int iShaderType, int iOffset)
 {
 	if (!pBindings->Size())
 		return;

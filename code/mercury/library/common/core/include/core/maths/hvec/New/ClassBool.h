@@ -30,7 +30,7 @@ public:
     NOALIAS __forceinline const VBool& operator = ( const VBool& copy ) { m_V = copy.m_V; return copy; }
     #endif
     
-    NOALIAS __forceinline operator const bool () const;
+    NOALIAS __forceinline operator bool () const;
     
     #if defined( _SPU_ )
     vector unsigned int     m_V;

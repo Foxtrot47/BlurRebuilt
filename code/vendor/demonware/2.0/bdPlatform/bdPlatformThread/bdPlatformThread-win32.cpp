@@ -19,7 +19,7 @@ bdBool BD_CALL bdPlatformThread::createThread(bdThreadProc threadProc,
 {
 	LPDWORD threadID = 0;
 	handle = CreateThread(0, stackSize, threadProc, args, CREATE_SUSPENDED , threadID);
-	if (handle > 0)
+	if (handle != 0) // [Blur2PC][Clang] CreateThread returns NULL on failure
 	{
 		return true;
 	}

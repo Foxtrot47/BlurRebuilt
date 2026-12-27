@@ -163,6 +163,11 @@ void C_LevelState::Clear()
 	mEnvironmentOveride = 0;
 	
 	mPlayerIsAI = false;
+#ifndef CFG_GOLD
+	// [Blur2PC] BLUR2PC_AUTODRIVE=1 (scripted runs): the AI drives the player's car, so a test can finish a race.
+	if (const char* autodrive = getenv("BLUR2PC_AUTODRIVE"))
+		mPlayerIsAI = autodrive[0] == '1';
+#endif
 	mDebugEvent	= false;
 	m_AIGameplayBalancing = 0;
 	m_LevelEventAIFilename = Util::C_String::Format(".\\gamedata\\Events\\Default_Hard.csv");

@@ -61,7 +61,7 @@ public:
     
     /// VF32 Constructor & Cast
     NOALIAS __forceinline HF32( const VF32 VECREF v ) : m_F( v.m_V ) {}
-    NOALIAS __forceinline operator const VF32() const __restrict { VF32 result; result.m_V = m_F; return result; }
+    NOALIAS __forceinline operator VF32() const __restrict { VF32 result; result.m_V = m_F; return result; }
     
     /// Default Constructor
     NOALIAS __forceinline HF32();
@@ -111,7 +111,7 @@ public:
     NOALIAS __forceinline explicit HF32( const HVecW PCREF w );
     
     /// F32 Cast
-    NOALIAS __forceinline operator const F32() const __restrict;
+    NOALIAS __forceinline operator F32() const __restrict;
     
     /// Copy Assignment
     NOALIAS __forceinline const HF32&           operator = ( const HF32& copy );

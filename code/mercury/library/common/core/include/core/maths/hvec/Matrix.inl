@@ -27,7 +27,7 @@ NOALIAS __forceinline RotX::RotX( const HF32 PCREF a ) :
 }
 
 /// HF32 Cast
-NOALIAS __forceinline RotX::operator const HF32 () const __restrict
+NOALIAS __forceinline RotX::operator HF32 () const __restrict
 {
     return m_AngleR;
 }
@@ -52,7 +52,7 @@ NOALIAS __forceinline RotY::RotY( const HF32 PCREF a ) :
 }
 
 /// HF32 Cast
-NOALIAS __forceinline RotY::operator const HF32 () const __restrict
+NOALIAS __forceinline RotY::operator HF32 () const __restrict
 {
     return m_AngleR;
 }
@@ -77,7 +77,7 @@ NOALIAS __forceinline RotZ::RotZ( const HF32 PCREF a ) :
 }
 
 /// HF32 Cast
-NOALIAS __forceinline RotZ::operator const HF32 () const __restrict
+NOALIAS __forceinline RotZ::operator HF32 () const __restrict
 {
     return m_AngleR;
 }
@@ -151,7 +151,7 @@ NOALIAS __forceinline C_MatrixScale::C_MatrixScale( const HF32 PCREF sx, const H
 }
 
 /// HVec3 Cast
-NOALIAS __forceinline C_MatrixScale::operator const HVec3 () const __restrict
+NOALIAS __forceinline C_MatrixScale::operator HVec3 () const __restrict
 {
     return m_Scale;
 }
@@ -205,7 +205,7 @@ NOALIAS __forceinline C_MatrixRotateRPH::C_MatrixRotateRPH( const HF32 PCREF r, 
 }
 
 /// HVec3 Cast
-NOALIAS __forceinline C_MatrixRotateRPH::operator const HVec3 () const __restrict
+NOALIAS __forceinline C_MatrixRotateRPH::operator HVec3 () const __restrict
 {
     return m_Rotate;
 }
@@ -260,7 +260,7 @@ NOALIAS __forceinline C_MatrixRotatePHR::C_MatrixRotatePHR( const HF32 PCREF p, 
 }
 
 /// HVec3 Cast
-NOALIAS __forceinline C_MatrixRotatePHR::operator const HVec3 () const __restrict
+NOALIAS __forceinline C_MatrixRotatePHR::operator HVec3 () const __restrict
 {
     return m_Rotate;
 }
@@ -314,7 +314,7 @@ NOALIAS __forceinline C_MatrixTranslate::C_MatrixTranslate( const HF32 PCREF tx,
 }
 
 /// HVec3 Cast
-NOALIAS __forceinline C_MatrixTranslate::operator const HVec3 () const __restrict
+NOALIAS __forceinline C_MatrixTranslate::operator HVec3 () const __restrict
 {
     return m_Translate;
 }
@@ -2251,7 +2251,7 @@ NOALIAS __forceinline HMat43::HMat43( const C_Plane PCREF plane )
 #if ( DIRECT3D_VERSION >= 0x0900 )
 
 /// Convert to D3DMATRIX
-NOALIAS __forceinline HMat43::operator const D3DMATRIX () const __restrict
+NOALIAS __forceinline HMat43::operator D3DMATRIX () const __restrict
 {
     return (D3DMATRIX)HMat44( *this );
 }
@@ -3451,7 +3451,7 @@ NOALIAS __forceinline HMat44::HMat44( const C_Plane PCREF plane )
 #if ( DIRECT3D_VERSION >= 0x0900 )
 
 /// Cast to D3DMATRIX
-NOALIAS __forceinline HMat44::operator const D3DMATRIX () const __restrict
+NOALIAS __forceinline HMat44::operator D3DMATRIX () const __restrict
 {
     D3DMATRIX result;
     

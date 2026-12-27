@@ -139,7 +139,7 @@ void RepeaterConnection::Idle()
 /// --- RepeaterServer
 
 /// Constructor
-RepeaterServer::RepeaterServer(U16 iPort = 825) :
+RepeaterServer::RepeaterServer(U16 iPort) :
 	m_iPort(iPort)
 {
 	m_SignalQuit = false;

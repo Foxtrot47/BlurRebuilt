@@ -403,7 +403,7 @@ public:
 	typedef TreeBuilder<Key, SetItem<Key, Allocator>, Allocator, UniqueElements> Base;
 	using Base::Initialise;
 	using Base::Clear;
-	using Base::InsertionReturnType;
+	using typename Base::InsertionReturnType;
 
 	UtSet() {}
 	UtSet(const UtSet& other) 
@@ -498,7 +498,7 @@ public:
 	typedef TreeBuilder<Key, MapItem<Key, Value, Allocator>, Allocator, UniqueElements> Base;
 	using Base::Initialise;
 	using Base::Clear;
-	using Base::InsertionReturnType;
+	using typename Base::InsertionReturnType;
 
 	UtMap() {}
 	UtMap(const UtMap& other) 
@@ -567,7 +567,7 @@ public:
 	typedef TreeBuilder<Key, SetItem<Key, Allocator>, Allocator, MultipleElements> Base;
 	using Base::Initialise;
 	using Base::Clear;
-	using Base::InsertionReturnType;
+	using typename Base::InsertionReturnType;
 
 	MultiSet() {}
 	MultiSet(const MultiSet& other) 
@@ -599,7 +599,7 @@ public:
 	typedef TreeBuilder<Key, MapItem<Key, Value, Allocator>, Allocator, MultipleElements> Base;
 	using Base::Initialise;
 	using Base::Clear;
-	using Base::InsertionReturnType;
+	using typename Base::InsertionReturnType;
 
 	MultiMap() {}
 	MultiMap(const MultiMap& other) 
