@@ -116,7 +116,7 @@ C_VertexDeclaration* Vertex_XYZ_UVW::m_pDeclaration = NULL;
 C_VertexElement Vertex_XYZ_SUV::m_Elements[Vertex_XYZ_SUV::m_ElementCount] =
 {
 	C_VertexElement( 0, 0, E_VertexElementType_F32_3, E_VertexElementUsage_Position, 0), 
-	C_VertexElement( 0, 12, E_VertexElementType_S16_2, E_VertexElementUsage_TexCoord, 0),
+	C_VertexElement( 0, 12, E_VertexElementType_F32_2, E_VertexElementUsage_TexCoord, 0),
 	VERTEXELEMENT_END()
 };
 C_VertexDeclaration* Vertex_XYZ_SUV::m_pDeclaration = NULL;
@@ -179,7 +179,7 @@ C_VertexElement Vertex_XYZ_HDR_SUV::m_Elements[Vertex_XYZ_HDR_SUV::m_ElementCoun
 {
 	C_VertexElement( 0, 0, E_VertexElementType_F32_3, E_VertexElementUsage_Position, 0), 
 	C_VertexElement( 0, 12, E_VertexElementType_F32_4, E_VertexElementUsage_TexCoord, 0),
-	C_VertexElement( 0, 28, E_VertexElementType_S16_2, E_VertexElementUsage_TexCoord, 1),
+	C_VertexElement( 0, 28, E_VertexElementType_F32_2, E_VertexElementUsage_TexCoord, 1),
 	VERTEXELEMENT_END()
 };
 C_VertexDeclaration* Vertex_XYZ_HDR_SUV::m_pDeclaration = NULL;

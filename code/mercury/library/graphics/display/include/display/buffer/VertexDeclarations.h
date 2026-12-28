@@ -140,7 +140,7 @@ struct Vertex_XYZ_UVW
 struct Vertex_XYZ_SUV
 {
 	F32 x, y, z;
-	S16 u, v;
+	F32 u, v;	// [Blur2PC] S16 in retail; D3D9 converted SHORT2 to float, D3D11 only reinterprets it
 
 #ifndef PLATFORM_SPU
 	static const U32			m_ElementCount = 3;
@@ -231,7 +231,7 @@ struct Vertex_XYZ_HDR_SUV
 {
 	F32 x, y, z;
 	F32 r, g, b, a;
-	S16 u, v;
+	F32 u, v;	// [Blur2PC] S16 in retail; D3D9 converted SHORT2 to float, D3D11 only reinterprets it
 
 #ifndef PLATFORM_SPU
 	static const U32			m_ElementCount = 4;

@@ -23,6 +23,14 @@ namespace Particle
 namespace ShapePolicy
 {
 
+// [Blur2PC] The value D3D9 gave the shader for these shorts. Retail copies u and the short after it, not v.
+static INLINE void StoreShortUV(volatile Display::Vertex_XYZ_HDR_SUV* pVertex, const TextureCoords<S16>& uv, U32 index)
+{
+	const S16* pShorts = reinterpret_cast<const S16*>(&uv) + index;
+	pVertex->u = pShorts[0];
+	pVertex->v = pShorts[1];
+}
+
 //
 //	HVec version
 //
@@ -140,57 +148,57 @@ void* BeamCapped::Build(const VertexBuildSettings* pSettings, const VertexBuildC
 			// Tri 1
 				Maths::Store<Maths::HVec3>(vPosition0, (MathsStorage::Float3*)&pVertices->x);
 				Maths::Store<Maths::HVec4>(vColour, (MathsStorage::Float4*)&pVertices->r);
-				(U32&)pVertices->u = (U32&)uv.u[map.m3]; // make sure buffer writes are 4 bytes minimum
+				StoreShortUV(pVertices, uv, map.m3);
 				++pVertices;
 				Maths::Store<Maths::HVec3>(vPositionBack, (MathsStorage::Float3*)&pVertices->x);
 				Maths::Store<Maths::HVec4>(vColour, (MathsStorage::Float4*)&pVertices->r);
-				(U32&)pVertices->u = (U32&)uv.u[map.m0];
+				StoreShortUV(pVertices, uv, map.m0);
 				++pVertices;
 				Maths::Store<Maths::HVec3>(vPosition1, (MathsStorage::Float3*)&pVertices->x);
 				Maths::Store<Maths::HVec4>(vColour, (MathsStorage::Float4*)&pVertices->r);
-				(U32&)pVertices->u = (U32&)uv.u[map.m1];
+				StoreShortUV(pVertices, uv, map.m1);
 				++pVertices;
 
 			// Tri 2
 				Maths::Store<Maths::HVec3>(vPosition0, (MathsStorage::Float3*)&pVertices->x);
 				Maths::Store<Maths::HVec4>(vColour, (MathsStorage::Float4*)&pVertices->r);
-				(U32&)pVertices->u = (U32&)uv.u[map.m3]; // make sure buffer writes are 4 bytes minimum
+				StoreShortUV(pVertices, uv, map.m3);
 				++pVertices;
 				Maths::Store<Maths::HVec3>(vPosition1, (MathsStorage::Float3*)&pVertices->x);
 				Maths::Store<Maths::HVec4>(vColour, (MathsStorage::Float4*)&pVertices->r);
-				(U32&)pVertices->u = (U32&)uv.u[map.m1];
+				StoreShortUV(pVertices, uv, map.m1);
 				++pVertices;
 				Maths::Store<Maths::HVec3>(vPosition2, (MathsStorage::Float3*)&pVertices->x);
 				Maths::Store<Maths::HVec4>(vColour, (MathsStorage::Float4*)&pVertices->r);
-				(U32&)pVertices->u = (U32&)uv.u[map.m1];
+				StoreShortUV(pVertices, uv, map.m1);
 				++pVertices;
 
 			// Tri 3
 				Maths::Store<Maths::HVec3>(vPosition2, (MathsStorage::Float3*)&pVertices->x);
 				Maths::Store<Maths::HVec4>(vColour, (MathsStorage::Float4*)&pVertices->r);
-				(U32&)pVertices->u = (U32&)uv.u[map.m1];
+				StoreShortUV(pVertices, uv, map.m1);
 				++pVertices;
 				Maths::Store<Maths::HVec3>(vPosition3, (MathsStorage::Float3*)&pVertices->x);
 				Maths::Store<Maths::HVec4>(vColour, (MathsStorage::Float4*)&pVertices->r);
-				(U32&)pVertices->u = (U32&)uv.u[map.m3];
+				StoreShortUV(pVertices, uv, map.m3);
 				++pVertices;
 				Maths::Store<Maths::HVec3>(vPosition0, (MathsStorage::Float3*)&pVertices->x);
 				Maths::Store<Maths::HVec4>(vColour, (MathsStorage::Float4*)&pVertices->r);
-				(U32&)pVertices->u = (U32&)uv.u[map.m3];
+				StoreShortUV(pVertices, uv, map.m3);
 				++pVertices;
 
 			// Tri 4
 				Maths::Store<Maths::HVec3>(vPosition2, (MathsStorage::Float3*)&pVertices->x);
 				Maths::Store<Maths::HVec4>(vColour, (MathsStorage::Float4*)&pVertices->r);
-				(U32&)pVertices->u = (U32&)uv.u[map.m1];
+				StoreShortUV(pVertices, uv, map.m1);
 				++pVertices;
 				Maths::Store<Maths::HVec3>(vPositionFront, (MathsStorage::Float3*)&pVertices->x);
 				Maths::Store<Maths::HVec4>(vColour, (MathsStorage::Float4*)&pVertices->r);
-				(U32&)pVertices->u = (U32&)uv.u[map.m2];
+				StoreShortUV(pVertices, uv, map.m2);
 				++pVertices;
 				Maths::Store<Maths::HVec3>(vPosition3, (MathsStorage::Float3*)&pVertices->x);
 				Maths::Store<Maths::HVec4>(vColour, (MathsStorage::Float4*)&pVertices->r);
-				(U32&)pVertices->u = (U32&)uv.u[map.m3];
+				StoreShortUV(pVertices, uv, map.m3);
 				++pVertices;
 		}
 
@@ -318,57 +326,57 @@ void* BeamCapped::Build(const VertexBuildSettings* pSettings, const VertexBuildC
 			// Tri 1
 				XMStoreFloat3((XMFLOAT3*)&pVertices->x, vPosition0);
 				XMStoreFloat4NC((XMFLOAT4*)&pVertices->r, vColour);
-				(U32&)pVertices->u = (U32&)uv.u[map.m3]; // make sure buffer writes are 4 bytes minimum
+				StoreShortUV(pVertices, uv, map.m3);
 				++pVertices;
 				XMStoreFloat3((XMFLOAT3*)&pVertices->x, vPositionBack);
 				XMStoreFloat4NC((XMFLOAT4*)&pVertices->r, vColour);
-				(U32&)pVertices->u = (U32&)uv.u[map.m0];
+				StoreShortUV(pVertices, uv, map.m0);
 				++pVertices;
 				XMStoreFloat3((XMFLOAT3*)&pVertices->x, vPosition1);
 				XMStoreFloat4NC((XMFLOAT4*)&pVertices->r, vColour);
-				(U32&)pVertices->u = (U32&)uv.u[map.m1];
+				StoreShortUV(pVertices, uv, map.m1);
 				++pVertices;
 
 			// Tri 2
 				XMStoreFloat3((XMFLOAT3*)&pVertices->x, vPosition0);
 				XMStoreFloat4NC((XMFLOAT4*)&pVertices->r, vColour);
-				(U32&)pVertices->u = (U32&)uv.u[map.m3];
+				StoreShortUV(pVertices, uv, map.m3);
 				++pVertices;
 				XMStoreFloat3((XMFLOAT3*)&pVertices->x, vPosition1);
 				XMStoreFloat4NC((XMFLOAT4*)&pVertices->r, vColour);
-				(U32&)pVertices->u = (U32&)uv.u[map.m1];
+				StoreShortUV(pVertices, uv, map.m1);
 				++pVertices;
 				XMStoreFloat3((XMFLOAT3*)&pVertices->x, vPosition2);
 				XMStoreFloat4NC((XMFLOAT4*)&pVertices->r, vColour);
-				(U32&)pVertices->u = (U32&)uv.u[map.m1];
+				StoreShortUV(pVertices, uv, map.m1);
 				++pVertices;
 
 			// Tri 3
 				XMStoreFloat3((XMFLOAT3*)&pVertices->x, vPosition2);
 				XMStoreFloat4NC((XMFLOAT4*)&pVertices->r, vColour);
-				(U32&)pVertices->u = (U32&)uv.u[map.m1];
+				StoreShortUV(pVertices, uv, map.m1);
 				++pVertices;
 				XMStoreFloat3((XMFLOAT3*)&pVertices->x, vPosition3);
 				XMStoreFloat4NC((XMFLOAT4*)&pVertices->r, vColour);
-				(U32&)pVertices->u = (U32&)uv.u[map.m3];
+				StoreShortUV(pVertices, uv, map.m3);
 				++pVertices;
 				XMStoreFloat3((XMFLOAT3*)&pVertices->x, vPosition0);
 				XMStoreFloat4NC((XMFLOAT4*)&pVertices->r, vColour);
-				(U32&)pVertices->u = (U32&)uv.u[map.m3];
+				StoreShortUV(pVertices, uv, map.m3);
 				++pVertices;
 
 			// Tri 4
 				XMStoreFloat3((XMFLOAT3*)&pVertices->x, vPosition2);
 				XMStoreFloat4NC((XMFLOAT4*)&pVertices->r, vColour);
-				(U32&)pVertices->u = (U32&)uv.u[map.m1];
+				StoreShortUV(pVertices, uv, map.m1);
 				++pVertices;
 				XMStoreFloat3((XMFLOAT3*)&pVertices->x, vPositionFront);
 				XMStoreFloat4NC((XMFLOAT4*)&pVertices->r, vColour);
-				(U32&)pVertices->u = (U32&)uv.u[map.m2];
+				StoreShortUV(pVertices, uv, map.m2);
 				++pVertices;
 				XMStoreFloat3((XMFLOAT3*)&pVertices->x, vPosition3);
 				XMStoreFloat4NC((XMFLOAT4*)&pVertices->r, vColour);
-				(U32&)pVertices->u = (U32&)uv.u[map.m3];
+				StoreShortUV(pVertices, uv, map.m3);
 				++pVertices;
 		}
 	}
