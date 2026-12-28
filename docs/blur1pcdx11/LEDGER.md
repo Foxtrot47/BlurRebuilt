@@ -1267,3 +1267,10 @@ Timing (another program was using 66-97% of the GPU before and after, so only a 
 Pictures: _work/run_dev/split.jpg, full_screen.jpg, master_race2.jpg.
 Not run on Vulkan: HDR display, online. Beam, tracer and rain effects not looked at on screen.
 Next: T317, the ray tracing scene.
+
+## 2026-12-28 - session Claude vulkan-rt - T317 acceleration structures
+Survey (temporary logging, removed; Amboy tier 1 event 2 and tier 1 event 1): the world is 56-60 render list nodes with 3854-4635 primitives plus 4514-11082 instances of shared base primitives, one LOD each. 1.7-2.5 M indices, 3.2-6.3 M more through instances. Drawn positions are R32G32B32_SFLOAT, R16G16B16A16_SFLOAT and R32G32B32A32_SFLOAT; about 50 pieces use R16G16_SINT and need their own handling. Indices are 16-bit and mostly strips; all buffers are static. RenderListNode::Instance::primitiveIndex refers to the base primitives, hence GetBasePrimitive.
+Did: C_RayScene (VulkanRayScene): meshes from the game's own buffers, strips and lists turned into 32-bit lists by a compute shader, builds within a per-frame triangle budget, compaction, and a top structure per frame.
+Verified: vulkan_ray_reference traces 20000 rays through 24 instances of 4 meshes (all three float formats, 16/32-bit, strip/list, strip cuts, offsets into shared buffers) and tests each against every triangle on the CPU: 0 wrong after building, after compaction (217 to 67 KB) and after removing a mesh; 25-32 rays on edges not judged; 0 validation errors. Draw reference 35 scenes, resource reference 162.
+Not done: nothing in the game uses it yet; builds run on the graphics queue, not async compute; no build times measured on a level.
+Next: feed the level and car render lists and their transforms to C_RayScene, then the debug view against the raster image.

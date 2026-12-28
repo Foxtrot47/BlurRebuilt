@@ -129,6 +129,7 @@ namespace RenderingData
 		const Bounds* GetInstanceBatchBounds() const;
 
 		S32 GetNumBasePrimitives() const;
+		const Primitive& GetBasePrimitive(const S32 index) const; // [Blur2PC] what Instance::primitiveIndex refers to
 
 		// for each room, says which primitives/instances are visible.
 

@@ -95,6 +95,11 @@ inline const U8* RenderListNode::GetInstancePvs(S32 cell) const
 #endif
 }
 
+inline const RenderListNode::Primitive& RenderListNode::GetBasePrimitive(const S32 index) const
+{
+	return m_renderData.basePrimitives[index];
+}
+
 inline S32 RenderListNode::GetNumBasePrimitives() const
 {
 	return m_renderData.basePrimitives.Size();

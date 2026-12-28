@@ -15,8 +15,22 @@ set(_layer_gen ${CMAKE_BINARY_DIR}/vulkan_layer)
 add_custom_command(OUTPUT ${_layer_gen}/D3D11Stubs.h
     COMMAND ${Python3_EXECUTABLE} ${BLUR_TOP}/tools/vulkan_layer/gen_stubs.py --header ${_blur_um}/d3d11.h --out ${_layer_gen}/D3D11Stubs.h
     DEPENDS ${BLUR_TOP}/tools/vulkan_layer/gen_stubs.py VERBATIM)
+# Compute shaders of the native passes, embedded as arrays named after the file.
+function(blur_vulkan_shaders _out)
+    set(_headers)
+    foreach(_shader ${ARGN})
+        get_filename_component(_name ${_shader} NAME_WE)
+        add_custom_command(OUTPUT ${_layer_gen}/${_name}.h
+            COMMAND ${BLUR_VULKAN_SDK}/Bin/glslangValidator.exe --quiet --target-env vulkan1.3 --vn ${_name} -o ${_layer_gen}/${_name}.h ${_shader}
+            DEPENDS ${_shader} VERBATIM)
+        list(APPEND _headers ${_layer_gen}/${_name}.h)
+    endforeach()
+    set(${_out} ${_headers} PARENT_SCOPE)
+endfunction()
+blur_vulkan_shaders(_ray_shaders ${BLUR_TOP}/code/mercury/library/graphics/display/shaders/vulkan/triangle_list.comp)
 add_library(blur_vulkan STATIC
-    ${_layer_gen}/D3D11Stubs.h
+    ${_layer_gen}/D3D11Stubs.h ${_ray_shaders}
+    ${BLUR_TOP}/code/mercury/library/graphics/display/source/device/vulkan/VulkanRayScene.cpp
     ${BLUR_TOP}/code/mercury/library/graphics/display/source/device/vulkan/VulkanResources.cpp
     ${BLUR_TOP}/code/mercury/library/graphics/display/source/device/vulkan/VulkanDraw.cpp
     ${BLUR_TOP}/code/mercury/library/graphics/display/source/device/vulkan/VulkanPipelines.cpp
@@ -42,6 +56,13 @@ add_executable(vulkan_resource_reference ${BLUR_TOP}/tools/vulkan_layer/resource
 target_compile_features(vulkan_resource_reference PRIVATE cxx_std_17)
 target_link_libraries(vulkan_resource_reference PRIVATE blur_vulkan d3d11 dxguid)
 set_target_properties(vulkan_resource_reference PROPERTIES FOLDER "vulkan")
+
+# Ray queries against the acceleration structures, compared with the same rays on the CPU.
+blur_vulkan_shaders(_trace_shader ${BLUR_TOP}/tools/vulkan_ray/trace.comp)
+add_executable(vulkan_ray_reference ${BLUR_TOP}/tools/vulkan_ray/ray_reference.cpp ${_trace_shader})
+target_compile_features(vulkan_ray_reference PRIVATE cxx_std_17)
+target_link_libraries(vulkan_ray_reference PRIVATE blur_vulkan)
+set_target_properties(vulkan_ray_reference PROPERTIES FOLDER "vulkan")
 
 add_executable(vulkan_dump_dxbc ${BLUR_TOP}/tools/vulkan_shadercompile/dump_dxbc.cpp)
 target_compile_features(vulkan_dump_dxbc PRIVATE cxx_std_17)

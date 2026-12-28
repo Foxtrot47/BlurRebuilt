@@ -1,0 +1,28 @@
+// [Blur2PC][Vulkan] Index buffers of the game's strips and lists as 32-bit triangle lists.
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+layout(local_size_x = 64) in;
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Source { uint words[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) writeonly buffer Target { uint words[]; };
+layout(push_constant) uniform Constants { uvec2 source, target; uint first, triangles, wide, strip; };
+
+uint Index(uint at)
+{
+    at += first;
+    if (wide != 0) return Source(source).words[at];
+    const uint index = Source(source).words[at >> 1] >> (at & 1) * 16 & 0xffff;
+    return index == 0xffff ? 0xffffffff : index;
+}
+
+void main()
+{
+    const uint triangle = gl_GlobalInvocationID.x;
+    if (triangle >= triangles) return;
+    const uint at = strip != 0 ? triangle : triangle * 3;
+    // Every other triangle of a strip turns the other way.
+    uvec3 corners = uvec3(Index(at), Index(at + 1), Index(at + 2));
+    if (strip != 0 && (triangle & 1) != 0) corners.yz = corners.zy;
+    if (any(equal(corners, uvec3(0xffffffff)))) corners = uvec3(0); // a strip cut: no area, no hits
+    for (uint i = 0; i < 3; ++i) Target(target).words[triangle * 3 + i] = corners[i];
+}
