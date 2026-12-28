@@ -1249,3 +1249,12 @@ Speed (idle GPU, RX 7700 XT, Ryzen 5 7600X, 2560x1421 window, parked race, BLUR2
 Tried without effect: baked instead of dynamic raster/topology/stride state, depth clamp, constants in system instead of video memory.
 Verified: draw reference 35 scenes and resource reference 162, three times with the thread, draw reference also without; probe 8; 0 validation errors with synchronisation validation. Career race tier 1 event 1: 20 s driven with validation, no messages; all 3 laps with BLUR2PC_AUTODRIVE=1, finished 1st, results screen, exit 0. Stills: _work/run_dev/t316_vulkan_race.jpg.
 Open: a pipeline met for the first time still builds during the draw (53 ms the longest in the full race); stored ones do not. Not run on Vulkan: split screen, resolution/MSAA changes, full screen, HDR display, online, Master build.
+
+## 2026-12-28 - session Claude vulkan-rt - T316 pickups missing for a whole race
+Reported by the user on Amboy: pickup and projectile models missing, only their glow and reflections drawn.
+Cause: C_AnimatedModelInstance never initialised m_InSceneGraph. Clang compiles the reset in Destroy()/RemoveFromSceneGraph() as "== 1" and the test in InsertIntoSceneGraph() as "== 0", so any other leftover byte skips both: the model gets no cull node, every position update is rejected and it is never drawn. Not a Vulkan fault. The missing initialiser is in the base source; the failure was only seen in the Clang build. Found in branch vulkan-rt / Belongs to Blur1PC (not reproduced on that phase's own executable, and not yet fixed there).
+Did (uncommitted): both constructors set it to false. StickerManager::CheckHighSpeed returns when no car is under the player's control (index 255, met with BLUR2PC_AUTODRIVE).
+Verified: Amboy, tier 1 event 2. Before: 22 of 53 pickups missing in a recorded race. Byte forced to 254: 53 of 53. Initialised: 0 of 53 in three races. After removing the logging: one more race, exit 0. Picture (forced byte left, fix right): _work/run_dev/pickups_fix.jpg. clang-speed, clang-master and MSVC Release build; draw reference 35 scenes, resource reference 162, 0 validation errors.
+Not verified: a missile or mine on screen; they use the same effect class (C_AnimatedMeshSpecialFX).
+Open: clang-tidy lists about 2780 constructors that leave some field unset. Most may be filled in later by loaders; not reviewed.
+Next: split screen, full screen, HDR display, online and the player build on Vulkan.

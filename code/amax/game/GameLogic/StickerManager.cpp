@@ -1901,7 +1901,11 @@ namespace Game
 			return;
 		}
 
-		LevelStateCar& levelCar = mpLevelState->mCars[GetPrimaryProfileVehicleIndex()];
+		// [Blur2PC] 255 when no car is under the player's control, as when the AI drives it
+		const U8 vehicleIndex = GetPrimaryProfileVehicleIndex();
+		if( vehicleIndex >= mpLevelState->mNumCars )
+			return;
+		LevelStateCar& levelCar = mpLevelState->mCars[vehicleIndex];
 		AmaxVehicle* pVehicle = C_GameVehicleData::Instance().mVehicles[(GAMEDATA_ID)levelCar.mCarID];
 
 		if( mpLogicActor && pVehicle)

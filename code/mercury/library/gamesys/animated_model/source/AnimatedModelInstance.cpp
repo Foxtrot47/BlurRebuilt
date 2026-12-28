@@ -86,7 +86,9 @@ C_AnimatedModelInstance::C_AnimatedModelInstance():
 	m_VisibilityFlags(0xFFFFFFFF),
 	m_FirstSkinnedJointIndex(-1),
 	m_Locked(0),
-	m_Flags(E_Flag_HasMoved | E_Flag_FirstUpdate)
+	m_Flags(E_Flag_HasMoved | E_Flag_FirstUpdate),
+	// [Blur2PC] was uninitialised; leftover bytes other than 0 and 1 kept the model out of the scene with Clang
+	m_InSceneGraph(false)
 {
 }
 
@@ -99,7 +101,8 @@ C_AnimatedModelInstance::C_AnimatedModelInstance(const GameResource::C_ModelReso
 	m_NearDist(0.f),
 	m_FarDist(500.f),
 	m_FirstSkinnedJointIndex(-1),
-	m_Flags(E_Flag_HasMoved | E_Flag_FirstUpdate)
+	m_Flags(E_Flag_HasMoved | E_Flag_FirstUpdate),
+	m_InSceneGraph(false)
 {
 	Create(pSceneGraph, poseFormat);
 	AddPart(modelResource, modelIndex);
