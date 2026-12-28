@@ -6,6 +6,7 @@
 // build on this; neither goes through the other.
 #include <volk.h>
 #include <vk_mem_alloc.h>
+#include "Display/Device/Vulkan/VulkanRecorder.h"
 #include <atomic>
 #include <deque>
 #include <functional>
@@ -46,10 +47,17 @@ public:
     VkQueue ComputeQueue() const { return m_Compute; }
     uint32_t ComputeFamily() const { return m_ComputeFamily; }
     VkPipelineCache PipelineCache() const { return m_PipelineCache; }
+    void RestorePipelineCache(const void* data, size_t bytes); // before the first pipeline
+
+    // After Start, recording, submitting and presenting happen on the recorder's
+    // thread, and only Record may touch the frame's commands.
+    C_Recorder& Recorder() { return m_Recorder; }
 
     // Waits for the oldest frame, recycles its memory and starts recording.
     VkCommandBuffer BeginFrame();
     bool EndFrame(); // submits, and presents if a swapchain image was acquired
+    // Copies an image, which is in the transfer source layout, to the window.
+    void Present(VkImage image, VkExtent2D extent, bool vsync, bool linear);
     // Null when the window has no drawable area, such as while minimised.
     // linear: a float image in scRGB, for HDR displays.
     S_Image* AcquireBackBuffer(bool vsync, bool linear = false);
@@ -63,11 +71,12 @@ public:
     bool Wait(uint64_t value);
     VmaAllocator Allocator() const { return m_Allocator; }
     VkCommandBuffer Commands() const { return m_Recording ? m_Frames[m_Index].commands : VK_NULL_HANDLE; }
-    void WaitIdle() { if (m_Device) vkDeviceWaitIdle(m_Device); }
+    void WaitIdle() { m_Recorder.Drain(); if (m_Device) vkDeviceWaitIdle(m_Device); }
 
     // Per-frame memory: a pointer bump, recycled when the GPU has finished with it.
     S_Slice Upload(VkDeviceSize bytes, VkDeviceSize alignment = 256);
-    VkDescriptorSet AllocateSet(VkDescriptorSetLayout layout);
+    VkDescriptorSet StageSets[2] = {}; // recorder thread: the sets last bound per stage
+    VkDescriptorSet AllocateSet(VkDescriptorSetLayout layout); // recorder thread
 
     bool CreateBuffer(VkDeviceSize bytes, VkBufferUsageFlags usage, bool hostVisible, S_Buffer& buffer);
     bool CreateImage(VkExtent2D extent, VkFormat format, VkImageUsageFlags usage, S_Image& image);
@@ -85,6 +94,7 @@ private:
         std::vector<S_Buffer> uploads; size_t uploadBlock = 0; VkDeviceSize uploadUsed = 0;
         std::vector<VkDescriptorPool> sets; size_t setPool = 0;
     };
+    void Submit(S_Frame& frame, uint64_t value, std::vector<std::function<void(VkCommandBuffer)>>& setup);
     bool Fail(const char* what, VkResult result = VK_SUCCESS);
     bool CreateDevice();
     bool CreateSwapchain(bool vsync, bool linear);
@@ -102,13 +112,15 @@ private:
     std::mutex m_PendingLock; std::vector<std::function<void(VkCommandBuffer)>> m_Setup;
     std::deque<std::pair<uint64_t, std::function<void()>>> m_Releases;
     S_Frame m_Frames[FramesInFlight]; unsigned m_Index = 0; bool m_Recording = false;
+    S_Frame* m_Current = nullptr; // the recorder thread's frame; the back buffer and swapchain below are its too
 
     HWND m_Window = nullptr; VkSurfaceKHR m_Surface = VK_NULL_HANDLE; VkSwapchainKHR m_Swapchain = VK_NULL_HANDLE;
     std::vector<S_Image> m_BackBuffers; std::vector<VkSemaphore> m_Rendered;
-    uint32_t m_BackBuffer = UINT32_MAX; bool m_Vsync = true, m_Linear = false, m_ColourSpaces = false, m_Rebuild = false;
+    uint32_t m_BackBuffer = UINT32_MAX; bool m_Vsync = true, m_Linear = false, m_ColourSpaces = false; std::atomic<bool> m_Rebuild{false};
 
     bool m_RayTracing = false; unsigned m_ValidationErrors = 0; double m_GpuMilliseconds = 0;
     char m_Error[512] = {};
+    C_Recorder m_Recorder;
 };
 
 } }

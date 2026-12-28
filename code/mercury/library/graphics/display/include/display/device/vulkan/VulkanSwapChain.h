@@ -10,6 +10,7 @@ namespace Display { namespace Vulkan {
 struct S_LayerOptions
 {
     const char* library;             // output folder of compile_spirv.py
+    const char* cache;               // folder that keeps pipelines between runs; may be empty
     bool validation;                 // Khronos validation layer
     void (*log)(const char* text);   // may be null; can be called from any thread
 };

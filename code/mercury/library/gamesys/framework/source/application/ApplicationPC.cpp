@@ -3,6 +3,7 @@
 #include <camera2/Feed.h>	// [Blur2PC] render interpolation offset
 // [Blur2PC] render interpolation hooks (world_render ModelInstance.cpp)
 void Blur2PCFrameLimitWait();	// [Blur2PC] Timer.cpp
+extern "C" __declspec(dllimport) BOOL WINAPI QueryThreadCycleTime(HANDLE thread, PULONG64 cycles);	// [Blur2PC] hidden by the XP target version
 namespace WorldRender
 {
 	void Blur2PCInterpEnable(bool enable);
@@ -363,6 +364,7 @@ void C_Application::InitMouse()
 	ShowCursorForWindowMode();	// [Blur2PC] retail InitMouse (0x00849c60)
 }
 
+static Time::C_Time s_Blur2PCRenderTime = 0;	// [Blur2PC] spent in OnRender since the last frame rate report
 static double s_Blur2PCAccum = 1.0;
 extern F32 g_Blur2PCForcedFrameTime;	// [Blur2PC] ApplicationBase.cpp	// [Blur2PC] real time not yet consumed by 60 Hz updates
 
@@ -442,7 +444,9 @@ void C_Application::IdleLoop()
 			GPU_TIMING(0, Maths::RGBA(255, 255, 255, 255), "GPU");
 			{
 				CPU_TIMING(1, g_TimingColour_Render, "CPU.Render");
+				const Time::C_Time renderStart = Time::GetPerformanceCounter();
 				OnRender();
+				s_Blur2PCRenderTime += Time::GetPerformanceCounter() - renderStart;
 			}
 		}
 		GPU_TIMING_END_FRAME();
@@ -460,7 +464,24 @@ void C_Application::IdleLoop()
 		static DWORD s_t0 = GetTickCount(); static int s_frames = 0, s_updates = 0;
 		++s_frames; if (doUpdate) ++s_updates;
 		const DWORD t = GetTickCount();
-		if (t - s_t0 >= 5000) { LOGINFO(Debug::GetLogger("blur2pc.render"), "render %.1f fps, update %.1f Hz\n", s_frames * 1000.0f / (t - s_t0), s_updates * 1000.0f / (t - s_t0)); s_t0 = t; s_frames = s_updates = 0; }
+		if (t - s_t0 >= 5000) { LOGINFO(Debug::GetLogger("blur2pc.render"), "render %.1f fps, update %.1f Hz\n", s_frames * 1000.0f / (t - s_t0), s_updates * 1000.0f / (t - s_t0));
+			// BLUR2PC_PASSTIMES=1 adds the same report, with every GPU pass, to automation.log
+			static const bool s_passTimes = getenv("BLUR2PC_PASSTIMES") != NULL;
+			if (s_passTimes)
+			{
+				// cycles this thread really ran: unlike the times, free of waits and of other programs' load
+				static ULONG64 s_cycles = 0;
+				ULONG64 cycles = 0;
+				QueryThreadCycleTime(GetCurrentThread(), &cycles);
+				Blur2PCAutomation::LogF("render thread %.3f million cycles a frame", (double)(cycles - s_cycles) * 1e-6 / s_frames);
+				s_cycles = cycles;
+				Blur2PCAutomation::LogF("render %.1f fps, update %.1f Hz, render CPU %.3f ms", s_frames * 1000.0f / (t - s_t0), s_updates * 1000.0f / (t - s_t0),
+					(double)s_Blur2PCRenderTime * 1000.0 / (double)Time::GetPerformanceFrequency() / s_frames);
+				#ifdef USE_GPU_TIMINGS
+				Display::C_GPUTimingStats::LogAverages();
+				#endif
+			}
+			s_t0 = t; s_frames = s_updates = 0; s_Blur2PCRenderTime = 0; }
 	}
 
 	Blur2PCFrameLimitWait();	// [Blur2PC] optional render cap (Timer.cpp); inside "CPU" so the monitor's FPS counts it, like the 360's vsync wait in Present

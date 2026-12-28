@@ -9,6 +9,7 @@
 
 #ifdef PLATFORM_PC
 #include "Display/Device/Device.h"	// [Blur2PC] D3D9 timestamp queries
+#include <system/debug/Blur2PCAutomation.h>
 #endif
 
 #ifdef ENABLE_MERCURY_PROFILER
@@ -86,6 +87,17 @@ void C_GPUTimingStats::ReleaseQueries()
     s_PCInFrame = false;
 }
 
+void C_GPUTimingStats::LogAverages()
+{
+	for(C_GPUTimingStats* pStats = m_StatsList.First(); pStats; pStats = pStats->Next())
+	{
+		if(pStats->m_SumFrames)
+			Blur2PCAutomation::LogF("pass %-44s %7.3f ms", pStats->m_Name.Chars(), (double)pStats->m_SumTime / pStats->m_SumFrames * 1e-6);
+		pStats->m_SumTime = 0;
+		pStats->m_SumFrames = 0;
+	}
+}
+
 #endif // PLATFORM_PC
 
 // C_GPUTimingStats
@@ -107,6 +119,8 @@ C_GPUTimingStats::C_GPUTimingStats(const S32 level, const Maths::RGBA colour, co
 	memset(m_pQueries, 0, sizeof(m_pQueries));
 	memset(m_PairsUsed, 0, sizeof(m_PairsUsed));
 	m_DisplayTime	= 0;
+	m_SumTime		= 0;
+	m_SumFrames		= 0;
 	#endif
 
 	m_StatsList.PushLast(this);
@@ -220,7 +234,11 @@ void C_GPUTimingStats::UpdateStats()
 					}
 				}
 				if(complete)
+				{
 					pTimingStats->m_DisplayTime = (U64)((double)ticks * 1000000000.0 / (double)pcFreq);
+					pTimingStats->m_SumTime += pTimingStats->m_DisplayTime;
+					pTimingStats->m_SumFrames++;
+				}
 			}
 			pTimingStats->m_Frames[Perf::E_TimingFrame_Curr].m_TotalTime = pTimingStats->m_DisplayTime;
 			#endif

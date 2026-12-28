@@ -124,7 +124,7 @@ HRESULT CreateDeviceAndSwapChain(const S_LayerOptions& options, const DXGI_SWAP_
     std::unique_ptr<C_Core> core(new C_Core);
     if (!core->Initialise(desc.OutputWindow, options.validation)) { Log("Vulkan: %s", core->Error()); return DXGI_ERROR_UNSUPPORTED; }
     Log("Vulkan: %s, ray tracing %s", core->Name(), core->RayTracing() ? "available" : "not available");
-    C_LayerDevice* created = new C_LayerDevice(std::move(core), options.library);
+    C_LayerDevice* created = new C_LayerDevice(std::move(core), options.library, options.cache);
     if (!created->ShaderCount()) { Log("Vulkan: no shader library at %s", options.library); created->Release(); return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND); }
     C_SwapChain* output = new C_SwapChain(created, desc);
     const HRESULT result = output->Create();

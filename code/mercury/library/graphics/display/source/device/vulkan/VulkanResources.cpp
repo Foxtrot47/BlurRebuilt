@@ -12,7 +12,7 @@ void ReportMissing(const char* method) { Log("vulkan layer: %s is not provided",
 namespace
 {
 const VkImageLayout SampledLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-typedef std::lock_guard<std::recursive_mutex> C_Lock;
+typedef std::lock_guard<C_ContextLock> C_Lock;
 
 void MemoryBarrier(VkCommandBuffer commands)
 {
@@ -210,14 +210,82 @@ C_Texture::S_Placement C_Texture::Place(UINT subresource) const
     return place;
 }
 
-void C_Texture::Transition(VkCommandBuffer commands, VkImageLayout layout, UINT level, UINT levelCount, UINT layer, UINT layerCount)
+// The stages and accesses that can touch an image in a layout. Undefined says
+// nothing about earlier use, so it waits for everything.
+struct S_Use { VkPipelineStageFlags2 stages; VkAccessFlags2 reads, writes; };
+static S_Use Use(VkImageLayout layout)
 {
+    switch (layout)
+    {
+    case VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL: return {VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT};
+    case VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL: return {VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+        VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT};
+    case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL: return {VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, 0};
+    case VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL: return {VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT, 0};
+    case VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL: return {VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, 0, VK_ACCESS_2_TRANSFER_WRITE_BIT};
+    default: return {VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT};
+    }
+}
+
+void C_Texture::DeferClear(const S_Clear& clear)
+{
+    S_Clear entry = clear; VkImageLayout& layout = layouts[clear.subresource];
+    entry.before = layout;
+    for (S_Clear& waiting : clears)
+        if (waiting.subresource == clear.subresource) { entry.before = waiting.before; waiting = entry; return; }
+    clears.push_back(entry);
+    layout = VK_IMAGE_LAYOUT_UNDEFINED; readable = false;
+}
+
+bool C_Texture::TakeClear(C_Recorder& recorder, VkImageLayout layout, UINT level, UINT layer, DXGI_FORMAT view, VkClearValue& value)
+{
+    const UINT subresource = layer * levels + level;
+    for (size_t i = 0; i < clears.size(); ++i)
+    {
+        if (clears[i].subresource != subresource) continue;
+        if (clears[i].view != view) return false;
+        const S_Use from = Use(clears[i].before), to = Use(layout);
+        VkImageMemoryBarrier2 barrier = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2}; barrier.image = image; barrier.newLayout = layout; // the old contents are not needed
+        barrier.srcStageMask = from.stages; barrier.srcAccessMask = from.writes; barrier.dstStageMask = to.stages; barrier.dstAccessMask = to.reads | to.writes;
+        barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED; barrier.subresourceRange = {format->aspect, level, 1, layer, 1};
+        recorder.Record([barrier](VkCommandBuffer commands)
+        {
+            VkDependencyInfo info = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO}; info.imageMemoryBarrierCount = 1; info.pImageMemoryBarriers = &barrier;
+            vkCmdPipelineBarrier2(commands, &info);
+        });
+        value = clears[i].value; layouts[subresource] = layout; clears.erase(clears.begin() + i); NoteLayouts();
+        return true;
+    }
+    return false;
+}
+
+void C_Texture::Transition(C_Recorder& recorder, VkImageLayout layout, UINT level, UINT levelCount, UINT layer, UINT layerCount)
+{
+    for (size_t i = 0; i < clears.size();)
+    {
+        const S_Clear clear = clears[i]; const UINT l = clear.subresource / levels, m = clear.subresource % levels;
+        if (l < layer || l >= layer + layerCount || m < level || m >= level + levelCount) { ++i; continue; }
+        clears.erase(clears.begin() + i);
+        layouts[clear.subresource] = clear.before;
+        Transition(recorder, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, m, 1, l, 1);
+        const VkImageSubresourceRange range = {format->aspect, m, 1, l, 1};
+        recorder.Record([image = image, value = clear.stored, range](VkCommandBuffer commands)
+        {
+            if (range.aspectMask & VK_IMAGE_ASPECT_COLOR_BIT) vkCmdClearColorImage(commands, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &value.color, 1, &range);
+            else vkCmdClearDepthStencilImage(commands, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &value.depthStencil, 1, &range);
+        });
+        i = 0;
+    }
     VkImageMemoryBarrier2 barriers[32]; uint32_t count = 0;
     const auto flush = [&]
     {
         if (!count) return;
-        VkDependencyInfo info = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO}; info.imageMemoryBarrierCount = count; info.pImageMemoryBarriers = barriers;
-        vkCmdPipelineBarrier2(commands, &info); count = 0;
+        recorder.Record([count](VkCommandBuffer commands, const void* data)
+        {
+            VkDependencyInfo info = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO}; info.imageMemoryBarrierCount = count; info.pImageMemoryBarriers = static_cast<const VkImageMemoryBarrier2*>(data);
+            vkCmdPipelineBarrier2(commands, &info);
+        }, barriers, count * sizeof(barriers[0]));
+        count = 0;
     };
     for (UINT l = layer; l < layer + layerCount; ++l)
         for (UINT m = level; m < level + levelCount; ++m)
@@ -232,8 +300,8 @@ void C_Texture::Transition(VkCommandBuffer commands, VkImageLayout layout, UINT 
             {
                 if (count == 32) flush();
                 VkImageMemoryBarrier2& barrier = barriers[count++]; barrier = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
-                barrier.srcStageMask = barrier.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-                barrier.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT; barrier.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+                const S_Use from = Use(current), to = Use(layout);
+                barrier.srcStageMask = from.stages; barrier.srcAccessMask = from.writes; barrier.dstStageMask = to.stages; barrier.dstAccessMask = to.reads | to.writes;
                 barrier.oldLayout = current; barrier.newLayout = layout; barrier.image = image;
                 barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
                 barrier.subresourceRange = {format->aspect, m, 1, l, 1};
@@ -241,6 +309,7 @@ void C_Texture::Transition(VkCommandBuffer commands, VkImageLayout layout, UINT 
             current = layout;
         }
     flush();
+    NoteLayouts();
 }
 
 HRESULT C_Texture::CreateImage(C_LayerDevice* device, bool isVolume, VkExtent3D size, UINT levelCount, UINT layerCount, DXGI_FORMAT wanted,
@@ -277,14 +346,17 @@ HRESULT C_Texture::CreateImage(C_LayerDevice* device, bool isVolume, VkExtent3D 
     if (bind & D3D11_BIND_RENDER_TARGET) info.usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     if (depth) info.usage |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
     if (misc & D3D11_RESOURCE_MISC_TEXTURECUBE) info.flags |= VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
-    if (!depth && HasFormatFamily(wanted)) info.flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
+    // Naming the view formats lets the driver keep the image compressed.
+    const VkFormat views[2] = {info.format, SrgbTwin(info.format)};
+    VkImageFormatListCreateInfo list = {VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO}; list.viewFormatCount = 2; list.pViewFormats = views;
+    if (!depth && HasFormatFamily(wanted)) { info.flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT; if (views[1] != VK_FORMAT_UNDEFINED) info.pNext = &list; }
     VmaAllocationCreateInfo allocation = {}; allocation.usage = VMA_MEMORY_USAGE_AUTO;
     // Large targets get their own memory, which drivers can compress better.
     if (bind & (D3D11_BIND_RENDER_TARGET | D3D11_BIND_DEPTH_STENCIL)) allocation.flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
     if (vmaCreateImage(core.Allocator(), &info, &allocation, &image, &memory, nullptr) != VK_SUCCESS) return E_OUTOFMEMORY;
 
     const VkImageLayout rest = (bind & D3D11_BIND_SHADER_RESOURCE) ? SampledLayout : VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-    layouts.assign(Subresources(), rest);
+    layouts.assign(Subresources(), rest); NoteLayouts();
     std::vector<VkBufferImageCopy> regions;
     S_Buffer source;
     if (data)
@@ -488,11 +560,12 @@ ULONG C_LayerContext::AddRef() { return m_Owner->AddRef(); }
 ULONG C_LayerContext::Release() { return m_Owner->Release(); }
 void C_LayerContext::GetDevice(ID3D11Device** device) { m_Owner->AddRef(); *device = m_Owner; }
 
-VkCommandBuffer C_LayerContext::Commands()
+C_LayerContext::C_LayerContext(C_LayerDevice* device) : m_Recorder(device->Core().Recorder()), m_Owner(device) {}
+
+bool C_LayerContext::Commands()
 {
     EndPass();
-    const VkCommandBuffer commands = m_Owner->Core().Commands();
-    return commands ? commands : m_Owner->Core().BeginFrame();
+    return m_Owner->Core().Commands() || m_Owner->Core().BeginFrame();
 }
 
 void C_LayerContext::Flush()
@@ -506,18 +579,10 @@ bool C_LayerContext::Present(ID3D11Texture2D* buffer, bool vsync, bool linear)
 {
     C_Lock lock(m_Lock);
     C_Core& core = m_Owner->Core();
-    const VkCommandBuffer commands = Commands();
-    if (!commands) return false;
-    if (S_Image* image = core.AcquireBackBuffer(vsync, linear))
-    {
-        C_Texture& texture = *TextureOf(buffer);
-        texture.Transition(commands, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, 0, 1, 0, 1);
-        C_Core::Transition(commands, *image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-        VkImageBlit region = {}; region.srcSubresource = region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        region.srcOffsets[1] = {int32_t(texture.extent.width), int32_t(texture.extent.height), 1}; region.dstOffsets[1] = {int32_t(image->extent.width), int32_t(image->extent.height), 1};
-        const bool same = texture.extent.width == image->extent.width && texture.extent.height == image->extent.height;
-        vkCmdBlitImage(commands, texture.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region, same ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
-    }
+    if (!Commands()) return false;
+    C_Texture& texture = *TextureOf(buffer);
+    texture.Transition(m_Recorder, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, 0, 1, 0, 1);
+    core.Present(texture.image, {texture.extent.width, texture.extent.height}, vsync, linear);
     return core.EndFrame();
 }
 
@@ -553,12 +618,12 @@ void C_LayerContext::UpdateSubresource(ID3D11Resource* resource, UINT subresourc
         const UINT start = box ? box->left : 0, end = box ? std::min(box->right, desc.ByteWidth) : desc.ByteWidth;
         if (start >= end) return;
         if (buffer->IsConstant()) { memcpy(static_cast<char*>(buffer->Shadow()) + start, data, end - start); return; }
-        const VkCommandBuffer commands = Commands();
+        if (!Commands()) return;
         const S_Slice slice = core.Upload(end - start, 16);
         if (!slice.data) return;
         memcpy(slice.data, data, end - start);
         const VkBufferCopy region = {slice.offset, start, end - start};
-        MemoryBarrier(commands); vkCmdCopyBuffer(commands, slice.buffer, buffer->Buffer(), 1, &region); MemoryBarrier(commands);
+        m_Recorder.Record([region, from = slice.buffer, to = buffer->Buffer()](VkCommandBuffer commands) { MemoryBarrier(commands); vkCmdCopyBuffer(commands, from, to, 1, &region); MemoryBarrier(commands); });
         buffer->MarkUsed();
         return;
     }
@@ -567,13 +632,13 @@ void C_LayerContext::UpdateSubresource(ID3D11Resource* resource, UINT subresourc
     const D3D11_BOX whole = {0, 0, 0, place.width, place.height, place.depth}, area = box ? *box : whole;
     if (area.left >= area.right || area.top >= area.bottom || area.front >= area.back) return;
     const UINT rowBytes = RowBytes(*texture->format, area.right - area.left), rows = RowCount(*texture->format, area.bottom - area.top), depth = area.back - area.front;
-    const VkCommandBuffer commands = Commands();
+    if (!Commands()) return;
     const S_Slice slice = core.Upload(VkDeviceSize(rowBytes) * rows * depth, texture->format->blockBytes * 4);
     if (!slice.data) return;
     CopyRows(static_cast<char*>(slice.data), rowBytes, rowBytes * rows, static_cast<const char*>(data), rowPitch, depthPitch, rowBytes, rows, depth);
-    texture->Transition(commands, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, subresource % texture->levels, 1, subresource / texture->levels, 1);
+    texture->Transition(m_Recorder, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, subresource % texture->levels, 1, subresource / texture->levels, 1);
     const VkBufferImageCopy region = Region(*texture, subresource, slice.offset, area, rowBytes, rowBytes * rows);
-    vkCmdCopyBufferToImage(commands, slice.buffer, texture->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+    m_Recorder.Record([region, from = slice.buffer, to = texture->image](VkCommandBuffer commands) { vkCmdCopyBufferToImage(commands, from, to, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region); });
 }
 
 void C_LayerContext::CopyResource(ID3D11Resource* destination, ID3D11Resource* source)
@@ -593,7 +658,7 @@ void C_LayerContext::CopySubresourceRegion(ID3D11Resource* destination, UINT des
     C_Core& core = m_Owner->Core();
     C_Texture *to = TextureOf(destination), *from = TextureOf(source);
     if (!to != !from) return;
-    const VkCommandBuffer commands = Commands();
+    if (!Commands()) return;
     if (!to)
     {
         C_LayerBuffer *target = static_cast<C_LayerBuffer*>(static_cast<ID3D11Buffer*>(destination)), *origin = static_cast<C_LayerBuffer*>(static_cast<ID3D11Buffer*>(source));
@@ -601,7 +666,7 @@ void C_LayerContext::CopySubresourceRegion(ID3D11Resource* destination, UINT des
         const UINT start = box ? box->left : 0, end = box ? box->right : desc.ByteWidth;
         if (!target->Buffer() || !origin->Buffer() || start >= end) return;
         const VkBufferCopy region = {start, x, end - start};
-        MemoryBarrier(commands); vkCmdCopyBuffer(commands, origin->Buffer(), target->Buffer(), 1, &region); MemoryBarrier(commands); HostBarrier(commands);
+        m_Recorder.Record([region, from = origin->Buffer(), to = target->Buffer()](VkCommandBuffer commands) { MemoryBarrier(commands); vkCmdCopyBuffer(commands, from, to, 1, &region); MemoryBarrier(commands); HostBarrier(commands); });
         origin->MarkUsed(); target->MarkUsed();
         return;
     }
@@ -621,19 +686,21 @@ void C_LayerContext::CopySubresourceRegion(ID3D11Resource* destination, UINT des
             for (UINT r = 0; r < RowCount(format, area.bottom - area.top); ++r)
                 regions.push_back({offsetIn(placeFrom, area.left, area.top + r * format.blockSize, area.front + d),
                     offsetIn(placeTo, x, y + r * format.blockSize, z + d), RowBytes(format, area.right - area.left)});
-        vkCmdCopyBuffer(commands, from->staging.buffer, to->staging.buffer, uint32_t(regions.size()), regions.data());
-        HostBarrier(commands);
+        for (size_t at = 0, step = 512; at < regions.size(); at += step) // one copy per row can be more than the recorder takes at once
+            m_Recorder.Record([source = from->staging.buffer, destination = to->staging.buffer, count = uint32_t(std::min(step, regions.size() - at))](VkCommandBuffer commands, const void* data)
+            { vkCmdCopyBuffer(commands, source, destination, count, static_cast<const VkBufferCopy*>(data)); }, &regions[at], std::min(step, regions.size() - at) * sizeof(VkBufferCopy));
+        m_Recorder.Record([](VkCommandBuffer commands) { HostBarrier(commands); });
         from->stagingUsed = to->stagingUsed = core.RecordingValue();
         return;
     }
     const auto use = [&](C_Texture& texture, UINT subresource, VkImageLayout layout)
-    { texture.Transition(commands, layout, subresource % texture.levels, 1, subresource / texture.levels, 1); };
+    { texture.Transition(m_Recorder, layout, subresource % texture.levels, 1, subresource / texture.levels, 1); };
     if (to->IsStaging())
     {
         use(*from, sourceSubresource, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
         const VkBufferImageCopy region = Region(*from, sourceSubresource, offsetIn(placeTo, x, y, z), area, placeTo.rowBytes, placeTo.sliceBytes);
-        vkCmdCopyImageToBuffer(commands, from->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, to->staging.buffer, 1, &region);
-        HostBarrier(commands);
+        m_Recorder.Record([region, source = from->image, destination = to->staging.buffer](VkCommandBuffer commands)
+        { vkCmdCopyImageToBuffer(commands, source, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, destination, 1, &region); HostBarrier(commands); });
         to->stagingUsed = core.RecordingValue();
         return;
     }
@@ -641,7 +708,8 @@ void C_LayerContext::CopySubresourceRegion(ID3D11Resource* destination, UINT des
     {
         use(*to, destinationSubresource, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
         const VkBufferImageCopy region = Region(*to, destinationSubresource, offsetIn(placeFrom, area.left, area.top, area.front), target, placeFrom.rowBytes, placeFrom.sliceBytes);
-        vkCmdCopyBufferToImage(commands, from->staging.buffer, to->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+        m_Recorder.Record([region, source = from->staging.buffer, destination = to->image](VkCommandBuffer commands)
+        { vkCmdCopyBufferToImage(commands, source, destination, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region); });
         from->stagingUsed = core.RecordingValue();
         return;
     }
@@ -652,7 +720,8 @@ void C_LayerContext::CopySubresourceRegion(ID3D11Resource* destination, UINT des
     region.dstSubresource = {to->format->aspect, destinationSubresource % to->levels, destinationSubresource / to->levels, 1};
     region.srcOffset = {int32_t(area.left), int32_t(area.top), int32_t(area.front)}; region.dstOffset = {int32_t(x), int32_t(y), int32_t(z)};
     region.extent = {std::min(area.right, placeFrom.width) - area.left, std::min(area.bottom, placeFrom.height) - area.top, area.back - area.front};
-    vkCmdCopyImage(commands, from->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, to->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+    m_Recorder.Record([region, source = from->image, destination = to->image](VkCommandBuffer commands)
+    { vkCmdCopyImage(commands, source, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, destination, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region); });
 }
 
 void C_LayerContext::ResolveSubresource(ID3D11Resource* destination, UINT destinationSubresource, ID3D11Resource* source, UINT sourceSubresource, DXGI_FORMAT)
@@ -662,14 +731,35 @@ void C_LayerContext::ResolveSubresource(ID3D11Resource* destination, UINT destin
     C_Texture *to = TextureOf(destination), *from = TextureOf(source);
     if (!to || !from) return;
     if (from->samples == 1) { CopySubresourceRegion(destination, destinationSubresource, 0, 0, 0, source, sourceSubresource, nullptr); return; }
-    const VkCommandBuffer commands = Commands();
-    from->Transition(commands, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, sourceSubresource % from->levels, 1, sourceSubresource / from->levels, 1);
-    to->Transition(commands, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, destinationSubresource % to->levels, 1, destinationSubresource / to->levels, 1);
+    if (!Commands()) return;
+    from->Transition(m_Recorder, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, sourceSubresource % from->levels, 1, sourceSubresource / from->levels, 1);
+    to->Transition(m_Recorder, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, destinationSubresource % to->levels, 1, destinationSubresource / to->levels, 1);
     VkImageResolve region = {};
     region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, sourceSubresource % from->levels, sourceSubresource / from->levels, 1};
     region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, destinationSubresource % to->levels, destinationSubresource / to->levels, 1};
     const C_Texture::S_Placement place = from->Place(sourceSubresource); region.extent = {place.width, place.height, 1};
-    vkCmdResolveImage(commands, from->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, to->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+    m_Recorder.Record([region, source = from->image, destination = to->image](VkCommandBuffer commands)
+    { vkCmdResolveImage(commands, source, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, destination, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region); });
+}
+
+// Clears a target the current pass draws to without ending the pass.
+bool C_LayerContext::ClearInPass(const C_Texture& texture, const S_ViewRange& range, VkImageAspectFlags aspect, const VkClearValue& value)
+{
+    if (!m_InPass || m_PassArea.width != std::max(1u, texture.extent.width >> range.level) || m_PassArea.height != std::max(1u, texture.extent.height >> range.level)) return false;
+    const auto same = [&](const C_Texture* other, const S_ViewRange& view)
+    { return other == &texture && view.level == range.level && view.layer == range.layer && view.format == range.format; };
+    VkClearAttachment attachment = {aspect, 0, value}; bool bound = false;
+    if (aspect & VK_IMAGE_ASPECT_COLOR_BIT)
+        for (uint32_t i = 0; i < 8 && !bound; ++i)
+        {
+            const auto* target = static_cast<C_LayerTargetView*>(m_Targets[i].Get());
+            if (target && same(target->m_Texture, target->m_Range)) { attachment.colorAttachment = i; bound = true; }
+        }
+    else if (const auto* target = static_cast<C_LayerDepthView*>(m_DepthTarget.Get())) bound = same(target->m_Texture, target->m_Range);
+    if (!bound) return false;
+    const VkClearRect area = {{{0, 0}, m_PassArea}, 0, 1};
+    m_Recorder.Record([attachment, area](VkCommandBuffer commands) { vkCmdClearAttachments(commands, 1, &attachment, 1, &area); });
+    return true;
 }
 
 void C_LayerContext::ClearRenderTargetView(ID3D11RenderTargetView* target, const FLOAT colour[4])
@@ -678,18 +768,18 @@ void C_LayerContext::ClearRenderTargetView(ID3D11RenderTargetView* target, const
     C_Lock lock(m_Lock);
     const C_LayerTargetView* view = static_cast<C_LayerTargetView*>(target);
     C_Texture& texture = *view->m_Texture; const S_ViewRange& range = view->m_Range;
-    VkClearColorValue value; memcpy(value.float32, colour, sizeof(value.float32));
+    C_Texture::S_Clear clear = {}; clear.subresource = range.layer * texture.levels + range.level; clear.view = range.format;
+    memcpy(clear.value.color.float32, colour, sizeof(clear.value.color.float32)); clear.stored = clear.value;
+    if (ClearInPass(texture, range, VK_IMAGE_ASPECT_COLOR_BIT, clear.value)) return;
     // The clear addresses the image, whose own format is not sRGB.
     if (IsSrgb(range.format) && !IsSrgb(texture.dxgi))
         for (int i = 0; i < 3; ++i)
         {
             const float c = std::min(1.f, std::max(0.f, colour[i]));
-            value.float32[i] = c <= 0.0031308f ? c * 12.92f : 1.055f * std::pow(c, 1.f / 2.4f) - 0.055f;
+            clear.stored.color.float32[i] = c <= 0.0031308f ? c * 12.92f : 1.055f * std::pow(c, 1.f / 2.4f) - 0.055f;
         }
-    const VkCommandBuffer commands = Commands();
-    texture.Transition(commands, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, range.level, 1, range.layer, 1);
-    const VkImageSubresourceRange area = {VK_IMAGE_ASPECT_COLOR_BIT, range.level, 1, range.layer, 1};
-    vkCmdClearColorImage(commands, texture.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &value, 1, &area);
+    if (m_InPass && IsTarget(&texture)) EndPass();
+    texture.DeferClear(clear);
 }
 
 void C_LayerContext::ClearDepthStencilView(ID3D11DepthStencilView* target, UINT flags, FLOAT depth, UINT8 stencil)
@@ -702,11 +792,19 @@ void C_LayerContext::ClearDepthStencilView(ID3D11DepthStencilView* target, UINT 
     if (flags & D3D11_CLEAR_DEPTH) aspect |= VK_IMAGE_ASPECT_DEPTH_BIT;
     if (flags & D3D11_CLEAR_STENCIL) aspect |= texture.format->aspect & VK_IMAGE_ASPECT_STENCIL_BIT;
     if (!aspect) return;
-    const VkCommandBuffer commands = Commands();
-    texture.Transition(commands, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, range.level, 1, range.layer, 1);
-    const VkClearDepthStencilValue value = {std::min(1.f, std::max(0.f, depth)), stencil};
+    VkClearValue cleared = {}; cleared.depthStencil = {std::min(1.f, std::max(0.f, depth)), stencil};
+    if (ClearInPass(texture, range, aspect, cleared)) return;
+    if (aspect == texture.format->aspect)
+    {
+        if (m_InPass && IsTarget(&texture)) EndPass();
+        C_Texture::S_Clear clear = {}; clear.subresource = range.layer * texture.levels + range.level; clear.view = range.format; clear.value = clear.stored = cleared;
+        texture.DeferClear(clear);
+        return;
+    }
+    if (!Commands()) return; // the other aspect must survive
+    texture.Transition(m_Recorder, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, range.level, 1, range.layer, 1);
     const VkImageSubresourceRange area = {aspect, range.level, 1, range.layer, 1};
-    vkCmdClearDepthStencilImage(commands, texture.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &value, 1, &area);
+    m_Recorder.Record([image = texture.image, value = cleared.depthStencil, area](VkCommandBuffer commands) { vkCmdClearDepthStencilImage(commands, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &value, 1, &area); });
 }
 
 } }

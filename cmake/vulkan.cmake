@@ -19,15 +19,17 @@ add_library(blur_vulkan STATIC
     ${_layer_gen}/D3D11Stubs.h
     ${BLUR_TOP}/code/mercury/library/graphics/display/source/device/vulkan/VulkanResources.cpp
     ${BLUR_TOP}/code/mercury/library/graphics/display/source/device/vulkan/VulkanDraw.cpp
+    ${BLUR_TOP}/code/mercury/library/graphics/display/source/device/vulkan/VulkanPipelines.cpp
     ${BLUR_TOP}/code/mercury/library/graphics/display/source/device/vulkan/VulkanSwapChain.cpp
     ${BLUR_TOP}/code/mercury/library/graphics/display/source/device/vulkan/VulkanCore.cpp
+    ${BLUR_TOP}/code/mercury/library/graphics/display/source/device/vulkan/VulkanRecorder.cpp
     ${BLUR_TOP}/code/mercury/library/graphics/display/source/device/vulkan/VulkanFormats.cpp)
 target_include_directories(blur_vulkan PUBLIC ${_layer_gen}
     ${BLUR_TOP}/code/mercury/library/graphics/display/include
     ${BLUR_TOP}/code/vendor/volk ${BLUR_TOP}/code/vendor/vma ${BLUR_VULKAN_SDK}/Include)
 target_compile_definitions(blur_vulkan PUBLIC VK_USE_PLATFORM_WIN32_KHR NOMINMAX)
 target_compile_features(blur_vulkan PRIVATE cxx_std_17)
-target_link_libraries(blur_vulkan PUBLIC dxgi dxguid)
+target_link_libraries(blur_vulkan PUBLIC dxgi dxguid synchronization) # WaitOnAddress
 set_target_properties(blur_vulkan PROPERTIES FOLDER "vulkan")
 
 add_executable(vulkan_probe ${BLUR_TOP}/tools/vulkan_probe/main.cpp)

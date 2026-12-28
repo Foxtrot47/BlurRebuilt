@@ -12,12 +12,9 @@ namespace Display { namespace Vulkan {
 
 namespace
 {
-typedef std::lock_guard<std::recursive_mutex> C_Lock;
-// Feeds inputs a layout leaves out. The engine binds slots from 0 up and its own
-// constant streams at 29 to 31 (D3D11InputLayout.cpp).
-const uint32_t ZeroSlot = 28;
+typedef std::lock_guard<C_ContextLock> C_Lock;
 // compile_spirv.py: binding = b register, 32 + t register, 96 + s register.
-const uint32_t TextureShift = 32, SamplerShift = 96, VertexSlots = 32, QuerySlots = 4096;
+const uint32_t TextureShift = 32, SamplerShift = 96, QuerySlots = 4096;
 
 // LOCATIONS in compile_spirv.py.
 bool SemanticLocation(const char* name, UINT index, uint32_t& location)
@@ -44,27 +41,6 @@ VkStencilOp Stencil(D3D11_STENCIL_OP operation)
     default: return VK_STENCIL_OP_KEEP;
     }
 }
-VkBlendFactor Factor(D3D11_BLEND blend)
-{
-    switch (blend)
-    {
-    case D3D11_BLEND_ONE: return VK_BLEND_FACTOR_ONE;
-    case D3D11_BLEND_SRC_COLOR: return VK_BLEND_FACTOR_SRC_COLOR;
-    case D3D11_BLEND_INV_SRC_COLOR: return VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR;
-    case D3D11_BLEND_SRC_ALPHA: return VK_BLEND_FACTOR_SRC_ALPHA;
-    case D3D11_BLEND_INV_SRC_ALPHA: return VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-    case D3D11_BLEND_DEST_ALPHA: return VK_BLEND_FACTOR_DST_ALPHA;
-    case D3D11_BLEND_INV_DEST_ALPHA: return VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA;
-    case D3D11_BLEND_DEST_COLOR: return VK_BLEND_FACTOR_DST_COLOR;
-    case D3D11_BLEND_INV_DEST_COLOR: return VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR;
-    case D3D11_BLEND_SRC_ALPHA_SAT: return VK_BLEND_FACTOR_SRC_ALPHA_SATURATE;
-    case D3D11_BLEND_BLEND_FACTOR: return VK_BLEND_FACTOR_CONSTANT_COLOR;
-    case D3D11_BLEND_INV_BLEND_FACTOR: return VK_BLEND_FACTOR_ONE_MINUS_CONSTANT_COLOR;
-    default: return VK_BLEND_FACTOR_ZERO;
-    }
-}
-VkBlendOp Operation(D3D11_BLEND_OP operation) { return VkBlendOp(std::max(1, int(operation)) - 1); } // same order
-
 VkPrimitiveTopology Topology(D3D11_PRIMITIVE_TOPOLOGY topology)
 {
     switch (topology)
@@ -121,12 +97,15 @@ void ReadInterface(const std::vector<uint32_t>& words, S_Shader& shader)
 
 // ---- device objects ------------------------------------------------------------
 
-C_LayerDevice::C_LayerDevice(C_Core& core, const std::string& library) : m_Core(core), m_Library(library), m_Context(this)
+C_LayerDevice::C_LayerDevice(C_Core& core, const std::string& library, const std::string& cache) : m_Core(core), m_Library(library), m_Context(this)
 {
     std::ifstream list(library + "/shaders.txt");
     std::string key, name;
     while (list >> key >> name) m_ShaderNames[std::stoull(key, nullptr, 16)] = name;
     CreateNullObjects();
+    char thread[2] = {}; // BLUR_VULKAN_THREAD=0 makes every Vulkan call on the caller, for debugging
+    if (!GetEnvironmentVariableA("BLUR_VULKAN_THREAD", thread, sizeof(thread)) || thread[0] != '0') m_Core.Recorder().Start();
+    if (!cache.empty()) StartPipelines(cache);
 }
 
 bool C_LayerDevice::CreateNullObjects()
@@ -183,10 +162,9 @@ bool C_LayerDevice::CreateNullObjects()
 C_LayerDevice::~C_LayerDevice()
 {
     m_Core.WaitIdle();
+    StopPipelines();
     const VkDevice device = m_Core.Device();
-    for (auto& item : m_Pipelines) vkDestroyPipeline(device, item.second, nullptr);
-    for (auto& item : m_Layouts) vkDestroyPipelineLayout(device, item.second, nullptr);
-    for (auto& item : m_Shaders) { vkDestroyShaderModule(device, item.second->module, nullptr); vkDestroyDescriptorSetLayout(device, item.second->layout, nullptr); delete item.second; }
+    for (auto& item : m_Shaders) { vkDestroyShaderModule(device, item.second->module, nullptr); vkDestroyDescriptorUpdateTemplate(device, item.second->update, nullptr); vkDestroyDescriptorSetLayout(device, item.second->layout, nullptr); delete item.second; }
     vkDestroyDescriptorSetLayout(device, m_EmptyLayout, nullptr);
     for (VkImageView view : m_NullViews) vkDestroyImageView(device, view, nullptr);
     for (int i = 0; i < 2; ++i) { vmaDestroyImage(m_Core.Allocator(), m_NullImages[i], m_NullMemory[i]); vkDestroyQueryPool(device, m_QueryPools[i], nullptr); }
@@ -196,16 +174,21 @@ C_LayerDevice::~C_LayerDevice()
 
 const S_Shader* C_LayerDevice::FindShader(const void* code, size_t bytes)
 {
-    std::lock_guard<std::mutex> lock(m_ShaderLock);
     const auto name = m_ShaderNames.find(ShaderKey(code, bytes));
     if (name == m_ShaderNames.end()) { Log("vulkan layer: shader %016llx is not in the SPIR-V library", ShaderKey(code, bytes)); return nullptr; }
-    S_Shader*& shader = m_Shaders[name->second];
+    return LoadShader(name->second);
+}
+
+const S_Shader* C_LayerDevice::LoadShader(const std::string& name)
+{
+    std::lock_guard<std::mutex> lock(m_ShaderLock);
+    S_Shader*& shader = m_Shaders[name];
     if (shader) return shader;
-    std::ifstream file(m_Library + "/spirv/" + name->second + ".spv", std::ios::binary);
+    std::ifstream file(m_Library + "/spirv/" + name + ".spv", std::ios::binary);
     const std::vector<char> data((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-    if (data.size() < 20 || data.size() % 4) { m_Shaders.erase(name->second); return nullptr; }
+    if (data.size() < 20 || data.size() % 4) { m_Shaders.erase(name); return nullptr; }
     std::vector<uint32_t> words(data.size() / 4); memcpy(words.data(), data.data(), data.size());
-    shader = new S_Shader; shader->id = uint32_t(m_Shaders.size());
+    shader = new S_Shader; shader->name = name; shader->id = ShaderKey(name.data(), name.size());
     ReadInterface(words, *shader);
     VkShaderModuleCreateInfo info = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO}; info.codeSize = data.size(); info.pCode = words.data();
     vkCreateShaderModule(m_Core.Device(), &info, nullptr, &shader->module);
@@ -213,6 +196,12 @@ const S_Shader* C_LayerDevice::FindShader(const void* code, size_t bytes)
     for (const auto& item : shader->bindings) bindings.push_back({item.binding, item.type, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr});
     VkDescriptorSetLayoutCreateInfo layout = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO}; layout.bindingCount = uint32_t(bindings.size()); layout.pBindings = bindings.data();
     vkCreateDescriptorSetLayout(m_Core.Device(), &layout, nullptr, &shader->layout);
+    if (bindings.empty()) return shader;
+    std::vector<VkDescriptorUpdateTemplateEntry> entries;
+    for (size_t i = 0; i < bindings.size(); ++i) entries.push_back({bindings[i].binding, 0, 1, bindings[i].descriptorType, i * sizeof(S_Descriptor), sizeof(S_Descriptor)});
+    VkDescriptorUpdateTemplateCreateInfo update = {VK_STRUCTURE_TYPE_DESCRIPTOR_UPDATE_TEMPLATE_CREATE_INFO}; update.descriptorUpdateEntryCount = uint32_t(entries.size()); update.pDescriptorUpdateEntries = entries.data();
+    update.templateType = VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_DESCRIPTOR_SET; update.descriptorSetLayout = shader->layout;
+    vkCreateDescriptorUpdateTemplate(m_Core.Device(), &update, nullptr, &shader->update);
     return shader;
 }
 
@@ -232,9 +221,6 @@ HRESULT C_LayerDevice::CreatePixelShader(const void* code, SIZE_T bytes, ID3D11C
 }
 HRESULT C_LayerDevice::CreateClassLinkage(ID3D11ClassLinkage** linkage) { *linkage = new C_ClassLinkage(this); return S_OK; } // FX11 creates one it never uses
 
-static std::atomic<uint32_t> g_layoutIds{0};
-C_LayerInputLayout::C_LayerInputLayout(C_LayerDevice* device) : C_Child(device), m_Id(++g_layoutIds) {}
-
 HRESULT C_LayerDevice::CreateInputLayout(const D3D11_INPUT_ELEMENT_DESC* elements, UINT count, const void*, SIZE_T, ID3D11InputLayout** layout)
 {
     if (!elements || !layout) return E_INVALIDARG;
@@ -252,6 +238,7 @@ HRESULT C_LayerDevice::CreateInputLayout(const D3D11_INPUT_ELEMENT_DESC* element
         if (element.InputSlotClass == D3D11_INPUT_PER_INSTANCE_DATA) created->m_InstanceSlots |= 1u << element.InputSlot;
         created->m_Attributes.push_back({location, element.InputSlot, format->format, offset});
     }
+    created->m_Id = ShaderKey(created->m_Attributes.data(), created->m_Attributes.size() * sizeof(VkVertexInputAttributeDescription)) ^ created->m_InstanceSlots;
     *layout = created;
     return S_OK;
 }
@@ -304,80 +291,12 @@ HRESULT C_LayerDevice::CheckMultisampleQualityLevels(DXGI_FORMAT format, UINT sa
     return S_OK;
 }
 
-// ---- pipelines -----------------------------------------------------------------
-
-size_t C_LayerDevice::S_KeyHash::operator()(const S_PipelineKey& key) const { return size_t(ShaderKey(&key, sizeof(key))); }
-
-VkPipelineLayout C_LayerDevice::ProgramLayout(const S_Shader& vertex, const S_Shader* pixel)
-{
-    VkPipelineLayout& layout = m_Layouts[uint64_t(vertex.id) << 32 | (pixel ? pixel->id : 0)];
-    if (layout) return layout;
-    const VkDescriptorSetLayout sets[2] = {vertex.layout, pixel ? pixel->layout : m_EmptyLayout};
-    VkPipelineLayoutCreateInfo info = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO}; info.setLayoutCount = 2; info.pSetLayouts = sets;
-    vkCreatePipelineLayout(m_Core.Device(), &info, nullptr, &layout);
-    return layout;
-}
-
-VkPipeline C_LayerDevice::Pipeline(const S_PipelineKey& key, const S_Shader& vertex, const S_Shader* pixel, const C_LayerInputLayout* input)
-{
-    const auto found = m_Pipelines.find(key);
-    if (found != m_Pipelines.end()) return found->second;
-
-    std::vector<VkVertexInputAttributeDescription> attributes; std::vector<VkVertexInputBindingDescription> streams; uint32_t slots = 0;
-    for (uint32_t location : vertex.inputs)
-    {
-        VkVertexInputAttributeDescription attribute = {location, ZeroSlot, VK_FORMAT_R32G32B32A32_SFLOAT, 0};
-        if (input) for (const auto& item : input->m_Attributes) if (item.location == location) attribute = item;
-        attributes.push_back(attribute); slots |= 1u << attribute.binding;
-    }
-    for (uint32_t slot = 0; slot < VertexSlots; ++slot)
-        if (slots & (1u << slot)) streams.push_back({slot, 0, input && (input->m_InstanceSlots & (1u << slot)) ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX});
-    VkPipelineVertexInputStateCreateInfo vertexInput = {VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
-    vertexInput.vertexAttributeDescriptionCount = uint32_t(attributes.size()); vertexInput.pVertexAttributeDescriptions = attributes.data();
-    vertexInput.vertexBindingDescriptionCount = uint32_t(streams.size()); vertexInput.pVertexBindingDescriptions = streams.data();
-
-    VkPipelineShaderStageCreateInfo stages[2] = {{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO}, {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO}};
-    stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT; stages[0].module = vertex.module; stages[0].pName = vertex.entry.c_str();
-    stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT; stages[1].module = pixel ? pixel->module : VK_NULL_HANDLE; stages[1].pName = pixel ? pixel->entry.c_str() : nullptr;
-    VkPipelineInputAssemblyStateCreateInfo assembly = {VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
-    assembly.topology = key.topologyClass == 0 ? VK_PRIMITIVE_TOPOLOGY_POINT_LIST : key.topologyClass == 1 ? VK_PRIMITIVE_TOPOLOGY_LINE_LIST : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-    VkPipelineViewportStateCreateInfo viewport = {VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO}; viewport.viewportCount = viewport.scissorCount = 1;
-    VkPipelineRasterizationStateCreateInfo raster = {VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO}; raster.lineWidth = 1;
-    raster.polygonMode = key.fill == D3D11_FILL_WIREFRAME ? VK_POLYGON_MODE_LINE : VK_POLYGON_MODE_FILL; raster.depthClampEnable = !key.clip;
-    VkPipelineMultisampleStateCreateInfo samples = {VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
-    samples.rasterizationSamples = VkSampleCountFlagBits(key.samples); samples.pSampleMask = &key.mask; samples.alphaToCoverageEnable = key.blend.AlphaToCoverageEnable != 0;
-    VkPipelineDepthStencilStateCreateInfo depth = {VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO}; depth.maxDepthBounds = 1;
-    VkPipelineColorBlendAttachmentState blends[8] = {}; uint32_t colours = 0;
-    for (uint32_t i = 0; i < 8; ++i)
-    {
-        if (key.colours[i]) colours = i + 1;
-        const D3D11_RENDER_TARGET_BLEND_DESC& from = key.blend.RenderTarget[key.blend.IndependentBlendEnable ? i : 0];
-        blends[i] = {VkBool32(from.BlendEnable != 0), Factor(from.SrcBlend), Factor(from.DestBlend), Operation(from.BlendOp),
-            Factor(from.SrcBlendAlpha), Factor(from.DestBlendAlpha), Operation(from.BlendOpAlpha), from.RenderTargetWriteMask};
-    }
-    VkPipelineColorBlendStateCreateInfo blending = {VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO}; blending.attachmentCount = colours; blending.pAttachments = blends;
-    const VkDynamicState dynamics[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_BLEND_CONSTANTS, VK_DYNAMIC_STATE_STENCIL_REFERENCE,
-        VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK, VK_DYNAMIC_STATE_STENCIL_WRITE_MASK, VK_DYNAMIC_STATE_DEPTH_BIAS, VK_DYNAMIC_STATE_DEPTH_BIAS_ENABLE, VK_DYNAMIC_STATE_CULL_MODE,
-        VK_DYNAMIC_STATE_FRONT_FACE, VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY, VK_DYNAMIC_STATE_PRIMITIVE_RESTART_ENABLE, VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE, VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE,
-        VK_DYNAMIC_STATE_DEPTH_COMPARE_OP, VK_DYNAMIC_STATE_STENCIL_TEST_ENABLE, VK_DYNAMIC_STATE_STENCIL_OP, VK_DYNAMIC_STATE_VERTEX_INPUT_BINDING_STRIDE};
-    VkPipelineDynamicStateCreateInfo dynamic = {VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO}; dynamic.dynamicStateCount = uint32_t(std::size(dynamics)); dynamic.pDynamicStates = dynamics;
-    VkPipelineRenderingCreateInfo rendering = {VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO}; rendering.colorAttachmentCount = colours; rendering.pColorAttachmentFormats = key.colours;
-    rendering.depthAttachmentFormat = key.depth; rendering.stencilAttachmentFormat = key.depth == VK_FORMAT_D32_SFLOAT_S8_UINT ? key.depth : VK_FORMAT_UNDEFINED;
-    VkGraphicsPipelineCreateInfo info = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, &rendering};
-    info.stageCount = pixel ? 2 : 1; info.pStages = stages; info.pVertexInputState = &vertexInput; info.pInputAssemblyState = &assembly; info.pViewportState = &viewport;
-    info.pRasterizationState = &raster; info.pMultisampleState = &samples; info.pDepthStencilState = &depth; info.pColorBlendState = &blending; info.pDynamicState = &dynamic;
-    info.layout = ProgramLayout(vertex, pixel);
-    VkPipeline pipeline = VK_NULL_HANDLE;
-    const VkResult result = vkCreateGraphicsPipelines(m_Core.Device(), m_Core.PipelineCache(), 1, &info, nullptr, &pipeline);
-    if (result != VK_SUCCESS) Log("vulkan layer: pipeline creation failed (%d)", int(result));
-    m_Pipelines[key] = pipeline; // a failure is remembered, not retried every draw
-    return pipeline;
-}
-
 // ---- context state ---------------------------------------------------------------
 
 void C_LayerContext::ClearState()
 {
+    // Recorded again from scratch; the references would keep the device alive.
+    { C_Lock lock(m_Lock); m_Recorded = S_Recorded(); }
     C_Lock lock(m_Lock);
     EndPass();
     m_VertexShader = nullptr; m_PixelShader = nullptr; m_Layout = nullptr; m_IndexBuffer = nullptr; m_Blend = nullptr; m_Depth = nullptr; m_Raster = nullptr; m_DepthTarget = nullptr;
@@ -473,72 +392,115 @@ void C_LayerContext::RSGetViewports(UINT* count, D3D11_VIEWPORT* viewports)
 
 void C_LayerContext::EndPass()
 {
-    if (m_InPass) vkCmdEndRendering(m_Owner->Core().Commands());
+    if (m_InPass) { m_Recorder.Record([](VkCommandBuffer commands) { vkCmdEndRendering(commands); }); m_Recorder.Publish(); }
     m_InPass = false;
 }
 
-bool C_LayerContext::BindStage(VkCommandBuffer commands, VkPipelineLayout layout, UINT index, const S_Shader& shader)
+bool C_LayerContext::BindStage(VkPipelineLayout layout, UINT index, const S_Shader& shader)
 {
     if (shader.bindings.empty()) return true;
     S_Stage& stage = m_Stages[index];
     C_Core& core = m_Owner->Core();
-    std::array<VkBuffer, 14> buffers = {}; uint32_t offsets[14]; uint32_t count = 0;
+    std::array<VkBuffer, 14> buffers = {}; struct { uint32_t offsets[14]; } held; uint32_t count = 0;
     for (const auto& item : shader.bindings)
     {
         if (item.type != VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC) continue;
         C_LayerBuffer* buffer = item.binding < 14 ? static_cast<C_LayerBuffer*>(stage.constants[item.binding].Get()) : nullptr;
         const S_Slice slice = buffer && buffer->IsConstant() ? buffer->ConstantSlice() : S_Slice{m_Owner->NullBuffer(), 0, nullptr};
         if (!slice.buffer) return false;
-        buffers[count] = slice.buffer; offsets[count++] = uint32_t(slice.offset);
+        buffers[count] = slice.buffer; held.offsets[count++] = uint32_t(slice.offset);
     }
     if (stage.setsDirty || stage.setValue != core.RecordingValue() || stage.setShader != &shader || stage.setBuffers != buffers)
     {
-        stage.set = core.AllocateSet(shader.layout);
-        if (!stage.set) return false;
-        VkWriteDescriptorSet writes[48]; VkDescriptorBufferInfo bufferInfos[14]; VkDescriptorImageInfo imageInfos[32]; uint32_t written = 0, usedBuffers = 0, usedImages = 0;
+        S_Descriptor descriptors[48]; uint32_t written = 0, usedBuffers = 0;
         for (const auto& item : shader.bindings)
         {
-            VkWriteDescriptorSet& write = writes[written++]; write = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-            write.dstSet = stage.set; write.dstBinding = item.binding; write.descriptorCount = 1; write.descriptorType = item.type;
+            S_Descriptor& descriptor = descriptors[written++];
             if (item.type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC)
             {
-                C_LayerBuffer* buffer = item.binding < 14 ? static_cast<C_LayerBuffer*>(stage.constants[item.binding].Get()) : nullptr;
-                D3D11_BUFFER_DESC desc = {}; if (buffer) buffer->GetDesc(&desc);
-                bufferInfos[usedBuffers] = {buffers[usedBuffers], 0, desc.ByteWidth ? std::min<VkDeviceSize>(desc.ByteWidth, core.Limits().maxUniformBufferRange) : 65536};
-                write.pBufferInfo = &bufferInfos[usedBuffers++];
+                const C_LayerBuffer* buffer = item.binding < 14 ? static_cast<C_LayerBuffer*>(stage.constants[item.binding].Get()) : nullptr;
+                descriptor.buffer = {buffers[usedBuffers], 0, buffer ? std::min<VkDeviceSize>(buffer->Bytes(), core.Limits().maxUniformBufferRange) : 65536};
+                ++usedBuffers;
                 continue;
             }
-            VkDescriptorImageInfo& image = imageInfos[usedImages++]; image = {}; write.pImageInfo = &image;
+            descriptor.image = {VK_NULL_HANDLE, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
             if (item.type == VK_DESCRIPTOR_TYPE_SAMPLER)
             {
                 const auto* sampler = static_cast<C_LayerSampler*>(stage.samplers[(item.binding - SamplerShift) % 16].Get());
-                image.sampler = sampler ? sampler->m_Sampler : m_Owner->NullSampler();
+                descriptor.image.sampler = sampler ? sampler->m_Sampler : m_Owner->NullSampler();
                 continue;
             }
             const auto* view = static_cast<C_LayerShaderView*>(stage.views[(item.binding - TextureShift) % 16].Get());
-            bool usable = view != nullptr;
-            if (view)
-            {
-                const D3D11_SRV_DIMENSION wanted = item.view == VK_IMAGE_VIEW_TYPE_3D ? D3D11_SRV_DIMENSION_TEXTURE3D : item.view == VK_IMAGE_VIEW_TYPE_CUBE ? D3D11_SRV_DIMENSION_TEXTURECUBE : D3D11_SRV_DIMENSION_TEXTURE2D;
-                D3D11_SHADER_RESOURCE_VIEW_DESC desc; const_cast<C_LayerShaderView*>(view)->GetDesc(&desc);
-                usable = desc.ViewDimension == wanted; // a mismatched view reads as zero
-            }
-            image.imageView = usable ? view->m_Range.view : m_Owner->NullView(item.view); image.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            const D3D11_SRV_DIMENSION wanted = item.view == VK_IMAGE_VIEW_TYPE_3D ? D3D11_SRV_DIMENSION_TEXTURE3D : item.view == VK_IMAGE_VIEW_TYPE_CUBE ? D3D11_SRV_DIMENSION_TEXTURECUBE : D3D11_SRV_DIMENSION_TEXTURE2D;
+            const bool usable = view && view->Desc().ViewDimension == wanted; // a mismatched view reads as zero
+            descriptor.image.imageView = usable ? view->m_Range.view : m_Owner->NullView(item.view);
         }
-        vkUpdateDescriptorSets(core.Device(), written, writes, 0, nullptr);
+        const VkDescriptorSetLayout setLayout = shader.layout; const VkDescriptorUpdateTemplate update = shader.update;
+        m_Recorder.Record([&core = core, layout, setLayout, update, index, count, held](VkCommandBuffer commands, const void* data)
+        {
+            const VkDescriptorSet set = core.AllocateSet(setLayout);
+            core.StageSets[index] = set;
+            if (!set) return;
+            vkUpdateDescriptorSetWithTemplate(core.Device(), set, update, data);
+            vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, index, 1, &set, count, held.offsets);
+        }, descriptors, written * sizeof(S_Descriptor));
         stage.setsDirty = false; stage.setValue = core.RecordingValue(); stage.setShader = &shader; stage.setBuffers = buffers;
+        return true;
     }
-    vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, index, 1, &stage.set, count, offsets);
+    m_Recorder.Record([&core = core, layout, index, count, held](VkCommandBuffer commands)
+    { if (core.StageSets[index]) vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, index, 1, &core.StageSets[index], count, held.offsets); });
     return true;
 }
 
-bool C_LayerContext::PrepareDraw(VkCommandBuffer& commands)
+
+bool C_LayerContext::BeginPass()
+{
+    memset(&m_PassKey, 0, sizeof(m_PassKey)); m_PassKey.samples = 1;
+    m_PassArea = {~0u, ~0u};
+    const auto fit = [this](const C_Texture& texture, const S_ViewRange& range)
+    {
+        m_PassArea.width = std::min(m_PassArea.width, std::max(1u, texture.extent.width >> range.level)); m_PassArea.height = std::min(m_PassArea.height, std::max(1u, texture.extent.height >> range.level));
+        m_PassKey.samples = texture.samples;
+    };
+    uint32_t colourCount = 0;
+    for (uint32_t i = 0; i < 8; ++i)
+        if (const auto* target = static_cast<C_LayerTargetView*>(m_Targets[i].Get())) { fit(*target->m_Texture, target->m_Range); m_PassKey.colours[i] = FindFormat(target->m_Range.format)->format; colourCount = i + 1; }
+    const auto* depthView = static_cast<C_LayerDepthView*>(m_DepthTarget.Get());
+    if (depthView) { fit(*depthView->m_Texture, depthView->m_Range); m_PassKey.depth = depthView->m_Texture->format->format; }
+    if (!colourCount && !depthView) return false;
+    m_PassId = ShaderKey(&m_PassKey, sizeof(m_PassKey));
+
+    struct { VkRenderingAttachmentInfo colours[8], depth; } targets = {}; VkRenderingAttachmentInfo (&colours)[8] = targets.colours, &depth = targets.depth; depth = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    const auto attach = [&](VkRenderingAttachmentInfo& info, C_Texture& texture, const S_ViewRange& range, VkImageLayout layout)
+    {
+        info.imageView = range.view; info.imageLayout = layout; info.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD; info.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        // The pass clears only the area it covers.
+        const bool whole = m_PassArea.width == std::max(1u, texture.extent.width >> range.level) && m_PassArea.height == std::max(1u, texture.extent.height >> range.level);
+        if (whole && texture.TakeClear(m_Recorder, layout, range.level, range.layer, range.format, info.clearValue)) info.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+        else texture.Transition(m_Recorder, layout, range.level, 1, range.layer, 1);
+    };
+    for (uint32_t i = 0; i < colourCount; ++i)
+    {
+        colours[i] = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+        if (const auto* target = static_cast<C_LayerTargetView*>(m_Targets[i].Get())) attach(colours[i], *target->m_Texture, target->m_Range, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    }
+    if (depthView) attach(depth, *depthView->m_Texture, depthView->m_Range, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+    const bool stencil = depthView && (depthView->m_Texture->format->aspect & VK_IMAGE_ASPECT_STENCIL_BIT);
+    m_Recorder.Record([targets, colourCount, stencil, hasDepth = depthView != nullptr, area = m_PassArea](VkCommandBuffer commands)
+    {
+        VkRenderingInfo pass = {VK_STRUCTURE_TYPE_RENDERING_INFO}; pass.renderArea.extent = area; pass.layerCount = 1; pass.colorAttachmentCount = colourCount; pass.pColorAttachments = targets.colours;
+        if (hasDepth) { pass.pDepthAttachment = &targets.depth; if (stencil) pass.pStencilAttachment = &targets.depth; }
+        vkCmdBeginRendering(commands, &pass);
+    });
+    m_InPass = true;
+    return true;
+}
+
+bool C_LayerContext::PrepareDraw()
 {
     C_Core& core = m_Owner->Core();
     if (!m_VertexShader || m_Viewports.empty() || m_Topology == D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED) return false;
-    commands = core.Commands();
-    if (!commands) commands = core.BeginFrame();
-    if (!commands) return false;
+    if (!core.Commands() && !core.BeginFrame()) return false;
     const S_Shader& vertex = *static_cast<C_LayerVertexShader*>(m_VertexShader.Get())->m_Shader;
     const S_Shader* pixel = m_PixelShader ? static_cast<C_LayerPixelShader*>(m_PixelShader.Get())->m_Shader : nullptr;
 
@@ -549,64 +511,30 @@ bool C_LayerContext::PrepareDraw(VkCommandBuffer& commands)
         {
             if (item.type != VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE) continue;
             const auto* view = static_cast<C_LayerShaderView*>(m_Stages[i].views[(item.binding - TextureShift) % 16].Get());
-            if (!view) continue;
+            if (!view || view->m_Texture->readable) continue;
             C_Texture& texture = *view->m_Texture; const S_ViewRange& range = view->m_Range; bool ready = true;
             for (UINT l = range.layer; l < range.layer + range.layers; ++l)
                 for (UINT m = range.level; m < range.level + range.levels; ++m) ready &= texture.layouts[l * texture.levels + m] == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
             if (ready) continue;
             EndPass();
-            texture.Transition(commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, range.level, range.levels, range.layer, range.layers);
+            texture.Transition(m_Recorder, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, range.level, range.levels, range.layer, range.layers);
         }
 
-    C_LayerDevice::S_PipelineKey key; memset(&key, 0, sizeof(key));
-    key.samples = 1;
-    VkExtent2D area = {~0u, ~0u};
-    VkRenderingAttachmentInfo colours[8] = {}, depth = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO}; uint32_t colourCount = 0;
-    const auto attach = [&](VkRenderingAttachmentInfo& info, C_Texture& texture, const S_ViewRange& range, VkImageLayout layout)
-    {
-        info = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO}; info.imageView = range.view; info.imageLayout = layout; info.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD; info.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-        if (!m_InPass) texture.Transition(commands, layout, range.level, 1, range.layer, 1);
-        area.width = std::min(area.width, std::max(1u, texture.extent.width >> range.level)); area.height = std::min(area.height, std::max(1u, texture.extent.height >> range.level));
-        key.samples = texture.samples;
-    };
-    for (uint32_t i = 0; i < 8; ++i)
-    {
-        colours[i] = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
-        const auto* target = static_cast<C_LayerTargetView*>(m_Targets[i].Get());
-        if (!target) continue;
-        attach(colours[i], *target->m_Texture, target->m_Range, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-        key.colours[i] = FindFormat(target->m_Range.format)->format; colourCount = i + 1;
-    }
-    const auto* depthView = static_cast<C_LayerDepthView*>(m_DepthTarget.Get());
-    if (depthView) { attach(depth, *depthView->m_Texture, depthView->m_Range, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL); key.depth = depthView->m_Texture->format->format; }
-    if (!colourCount && !depthView) return false;
-    if (!m_InPass)
-    {
-        VkRenderingInfo pass = {VK_STRUCTURE_TYPE_RENDERING_INFO}; pass.renderArea.extent = area; pass.layerCount = 1; pass.colorAttachmentCount = colourCount; pass.pColorAttachments = colours;
-        if (depthView) { pass.pDepthAttachment = &depth; if (depthView->m_Texture->format->aspect & VK_IMAGE_ASPECT_STENCIL_BIT) pass.pStencilAttachment = &depth; }
-        vkCmdBeginRendering(commands, &pass);
-        m_InPass = true;
-    }
+    if (!m_InPass && !BeginPass()) return false;
+    const VkExtent2D area = m_PassArea;
 
-    const D3D11_RASTERIZER_DESC raster = m_Raster ? static_cast<C_LayerRaster*>(m_Raster.Get())->m_Desc : CD3D11_RASTERIZER_DESC(CD3D11_DEFAULT());
-    const D3D11_DEPTH_STENCIL_DESC depthState = m_Depth ? static_cast<C_LayerDepth*>(m_Depth.Get())->m_Desc : CD3D11_DEPTH_STENCIL_DESC(CD3D11_DEFAULT());
+    static const CD3D11_RASTERIZER_DESC defaultRaster{CD3D11_DEFAULT()}; static const S_BlendKey defaultBlend{CD3D11_BLEND_DESC(CD3D11_DEFAULT())};
+    const D3D11_RASTERIZER_DESC& raster = m_Raster ? static_cast<C_LayerRaster*>(m_Raster.Get())->m_Desc : defaultRaster;
     const C_LayerInputLayout* input = static_cast<C_LayerInputLayout*>(m_Layout.Get());
     const VkPrimitiveTopology topology = Topology(m_Topology);
-    key.vertex = vertex.id; key.pixel = pixel ? pixel->id : 0; key.layout = input ? input->m_Id : 0; key.mask = m_SampleMask; key.topologyClass = TopologyClass(topology);
-    // Copy fields, not the struct: its padding would make equal states differ.
-    const D3D11_BLEND_DESC blend = m_Blend ? static_cast<C_LayerBlend*>(m_Blend.Get())->m_Desc : CD3D11_BLEND_DESC(CD3D11_DEFAULT());
-    key.blend.AlphaToCoverageEnable = blend.AlphaToCoverageEnable; key.blend.IndependentBlendEnable = blend.IndependentBlendEnable;
-    for (int i = 0; i < (blend.IndependentBlendEnable ? 8 : 1); ++i)
-    {
-        const D3D11_RENDER_TARGET_BLEND_DESC& from = blend.RenderTarget[i]; D3D11_RENDER_TARGET_BLEND_DESC& to = key.blend.RenderTarget[i];
-        to.RenderTargetWriteMask = from.RenderTargetWriteMask; to.BlendEnable = from.BlendEnable;
-        if (!from.BlendEnable) continue;
-        to.SrcBlend = from.SrcBlend; to.DestBlend = from.DestBlend; to.BlendOp = from.BlendOp; to.SrcBlendAlpha = from.SrcBlendAlpha; to.DestBlendAlpha = from.DestBlendAlpha; to.BlendOpAlpha = from.BlendOpAlpha;
-    }
-    key.fill = raster.FillMode; key.clip = raster.DepthClipEnable != 0;
-    const VkPipeline pipeline = m_Owner->Pipeline(key, vertex, pixel, input);
-    if (!pipeline) return false;
-    vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+    const S_BlendKey& blend = m_Blend ? static_cast<C_LayerBlend*>(m_Blend.Get())->m_Key : defaultBlend;
+    const S_DrawKey key = {vertex.id, pixel ? pixel->id : 0, input ? input->m_Id : 0, blend.id, m_PassId, m_SampleMask, TopologyClass(topology), uint32_t(raster.FillMode), raster.DepthClipEnable != 0};
+    if (!m_LastProgram || !(m_LastKey == key)) { m_LastProgram = &m_Owner->Program(key, m_PassKey, blend.desc, vertex, pixel, input); m_LastKey = key; }
+    const S_Program& program = *m_LastProgram;
+    if (!program.pipeline) return false;
+    const bool fresh = m_Recorded.value != core.RecordingValue();
+    if (fresh) { m_Recorded = S_Recorded(); m_Recorded.value = core.RecordingValue(); }
+    if (m_Recorded.pipeline != program.pipeline) { m_Recorder.Record([pipeline = program.pipeline](VkCommandBuffer commands) { vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline); }); m_Recorded.pipeline = program.pipeline; }
 
     const D3D11_VIEWPORT& from = m_Viewports[0];
     const VkViewport viewport = {from.TopLeftX, from.TopLeftY + from.Height, from.Width, -from.Height, from.MinDepth, from.MaxDepth}; // D3D clip space has +y up
@@ -616,41 +544,60 @@ bool C_LayerContext::PrepareDraw(VkCommandBuffer& commands)
         const LONG left = std::max(0l, m_Scissor.left), top = std::max(0l, m_Scissor.top);
         scissor = {{left, top}, {uint32_t(std::max(0l, m_Scissor.right - left)), uint32_t(std::max(0l, m_Scissor.bottom - top))}};
     }
-    vkCmdSetViewport(commands, 0, 1, &viewport); vkCmdSetScissor(commands, 0, 1, &scissor);
-    vkCmdSetBlendConstants(commands, m_BlendFactor);
-    vkCmdSetPrimitiveTopology(commands, topology);
-    vkCmdSetPrimitiveRestartEnable(commands, topology == VK_PRIMITIVE_TOPOLOGY_LINE_STRIP || topology == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP);
-    vkCmdSetCullMode(commands, raster.CullMode == D3D11_CULL_NONE ? VK_CULL_MODE_NONE : raster.CullMode == D3D11_CULL_FRONT ? VK_CULL_MODE_FRONT_BIT : VK_CULL_MODE_BACK_BIT);
-    vkCmdSetFrontFace(commands, raster.FrontCounterClockwise ? VK_FRONT_FACE_COUNTER_CLOCKWISE : VK_FRONT_FACE_CLOCKWISE);
-    vkCmdSetDepthBiasEnable(commands, raster.DepthBias || raster.SlopeScaledDepthBias != 0);
-    vkCmdSetDepthBias(commands, float(raster.DepthBias), 0, raster.SlopeScaledDepthBias);
-    vkCmdSetDepthTestEnable(commands, depthState.DepthEnable != 0);
-    vkCmdSetDepthWriteEnable(commands, depthState.DepthEnable && depthState.DepthWriteMask == D3D11_DEPTH_WRITE_MASK_ALL);
-    vkCmdSetDepthCompareOp(commands, Compare(depthState.DepthFunc));
-    vkCmdSetStencilTestEnable(commands, depthState.StencilEnable != 0);
-    const D3D11_DEPTH_STENCILOP_DESC* faces[2] = {&depthState.FrontFace, &depthState.BackFace};
-    for (int i = 0; i < 2; ++i)
-        vkCmdSetStencilOp(commands, i ? VK_STENCIL_FACE_BACK_BIT : VK_STENCIL_FACE_FRONT_BIT, Stencil(faces[i]->StencilFailOp), Stencil(faces[i]->StencilPassOp), Stencil(faces[i]->StencilDepthFailOp), Compare(faces[i]->StencilFunc));
-    vkCmdSetStencilCompareMask(commands, VK_STENCIL_FACE_FRONT_AND_BACK, depthState.StencilReadMask);
-    vkCmdSetStencilWriteMask(commands, VK_STENCIL_FACE_FRONT_AND_BACK, depthState.StencilWriteMask);
-    vkCmdSetStencilReference(commands, VK_STENCIL_FACE_FRONT_AND_BACK, m_StencilReference);
-
-    const VkPipelineLayout layout = m_Owner->ProgramLayout(vertex, pixel);
-    if (!BindStage(commands, layout, 0, vertex) || (pixel && !BindStage(commands, layout, 1, *pixel))) return false;
-
-    uint32_t slots = 0;
-    for (uint32_t location : vertex.inputs)
+    if (fresh || memcmp(&m_Recorded.viewport, &viewport, sizeof(viewport))) { m_Recorder.Record([viewport](VkCommandBuffer commands) { vkCmdSetViewport(commands, 0, 1, &viewport); }); m_Recorded.viewport = viewport; }
+    if (fresh || memcmp(&m_Recorded.scissor, &scissor, sizeof(scissor))) { m_Recorder.Record([scissor](VkCommandBuffer commands) { vkCmdSetScissor(commands, 0, 1, &scissor); }); m_Recorded.scissor = scissor; }
+    if (fresh || memcmp(m_Recorded.blend, m_BlendFactor, sizeof(m_BlendFactor))) { memcpy(m_Recorded.blend, m_BlendFactor, sizeof(m_BlendFactor)); struct { float value[4]; } factor; memcpy(factor.value, m_BlendFactor, sizeof(factor)); m_Recorder.Record([factor](VkCommandBuffer commands) { vkCmdSetBlendConstants(commands, factor.value); }); }
+    if (m_Recorded.topology != m_Topology)
     {
-        uint32_t slot = ZeroSlot;
-        if (input) for (const auto& item : input->m_Attributes) if (item.location == location) slot = item.binding;
-        slots |= 1u << slot;
+        m_Recorder.Record([topology](VkCommandBuffer commands)
+        {
+            vkCmdSetPrimitiveTopology(commands, topology);
+            vkCmdSetPrimitiveRestartEnable(commands, topology == VK_PRIMITIVE_TOPOLOGY_LINE_STRIP || topology == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP);
+        });
+        m_Recorded.topology = m_Topology;
     }
-    for (uint32_t slot = 0; slot < VertexSlots; ++slot)
+    if (!m_Recorded.raster || m_Recorded.rasterState != m_Raster)
     {
-        if (!(slots & (1u << slot))) continue;
+        m_Recorder.Record([raster = D3D11_RASTERIZER_DESC(raster)](VkCommandBuffer commands)
+        {
+            vkCmdSetCullMode(commands, raster.CullMode == D3D11_CULL_NONE ? VK_CULL_MODE_NONE : raster.CullMode == D3D11_CULL_FRONT ? VK_CULL_MODE_FRONT_BIT : VK_CULL_MODE_BACK_BIT);
+            vkCmdSetFrontFace(commands, raster.FrontCounterClockwise ? VK_FRONT_FACE_COUNTER_CLOCKWISE : VK_FRONT_FACE_CLOCKWISE);
+            vkCmdSetDepthBiasEnable(commands, raster.DepthBias || raster.SlopeScaledDepthBias != 0);
+            vkCmdSetDepthBias(commands, float(raster.DepthBias), 0, raster.SlopeScaledDepthBias);
+        });
+        m_Recorded.raster = true; m_Recorded.rasterState = m_Raster;
+    }
+    if (!m_Recorded.depth || m_Recorded.depthState != m_Depth)
+    {
+        const D3D11_DEPTH_STENCIL_DESC depthState = m_Depth ? static_cast<C_LayerDepth*>(m_Depth.Get())->m_Desc : CD3D11_DEPTH_STENCIL_DESC(CD3D11_DEFAULT());
+        m_Recorder.Record([depthState](VkCommandBuffer commands)
+        {
+            vkCmdSetDepthTestEnable(commands, depthState.DepthEnable != 0);
+            vkCmdSetDepthWriteEnable(commands, depthState.DepthEnable && depthState.DepthWriteMask == D3D11_DEPTH_WRITE_MASK_ALL);
+            vkCmdSetDepthCompareOp(commands, Compare(depthState.DepthFunc));
+            vkCmdSetStencilTestEnable(commands, depthState.StencilEnable != 0);
+            const D3D11_DEPTH_STENCILOP_DESC* faces[2] = {&depthState.FrontFace, &depthState.BackFace};
+            for (int i = 0; i < 2; ++i)
+                vkCmdSetStencilOp(commands, i ? VK_STENCIL_FACE_BACK_BIT : VK_STENCIL_FACE_FRONT_BIT, Stencil(faces[i]->StencilFailOp), Stencil(faces[i]->StencilPassOp), Stencil(faces[i]->StencilDepthFailOp), Compare(faces[i]->StencilFunc));
+            vkCmdSetStencilCompareMask(commands, VK_STENCIL_FACE_FRONT_AND_BACK, depthState.StencilReadMask);
+            vkCmdSetStencilWriteMask(commands, VK_STENCIL_FACE_FRONT_AND_BACK, depthState.StencilWriteMask);
+        });
+        m_Recorded.depth = true; m_Recorded.depthState = m_Depth;
+    }
+    if (fresh || m_Recorded.stencil != m_StencilReference) { m_Recorder.Record([reference = m_StencilReference](VkCommandBuffer commands) { vkCmdSetStencilReference(commands, VK_STENCIL_FACE_FRONT_AND_BACK, reference); }); m_Recorded.stencil = m_StencilReference; }
+
+    if (!BindStage(program.layout, 0, vertex) || (pixel && !BindStage(program.layout, 1, *pixel))) return false;
+
+    for (uint32_t slots = program.slots; slots; slots &= slots - 1)
+    {
+        unsigned long slot; _BitScanForward(&slot, slots);
         C_LayerBuffer* buffer = static_cast<C_LayerBuffer*>(m_VertexBuffers[slot].Get());
         const VkBuffer source = buffer ? buffer->Buffer() : m_Owner->NullBuffer(); const VkDeviceSize offset = buffer ? m_Offsets[slot] : 0, stride = buffer ? m_Strides[slot] : 0;
-        vkCmdBindVertexBuffers2(commands, slot, 1, &source, &offset, nullptr, &stride);
+        if (m_Recorded.vertices[slot] != source || m_Recorded.offsets[slot] != offset || m_Recorded.strides[slot] != stride)
+        {
+            m_Recorder.Record([slot, source, offset, stride](VkCommandBuffer commands) { vkCmdBindVertexBuffers2(commands, slot, 1, &source, &offset, nullptr, &stride); });
+            m_Recorded.vertices[slot] = source; m_Recorded.offsets[slot] = offset; m_Recorded.strides[slot] = stride;
+        }
         if (buffer) buffer->MarkUsed();
     }
     return true;
@@ -659,19 +606,22 @@ bool C_LayerContext::PrepareDraw(VkCommandBuffer& commands)
 void C_LayerContext::Draw(UINT vertices, UINT start)
 {
     C_Lock lock(m_Lock);
-    VkCommandBuffer commands;
-    if (vertices && PrepareDraw(commands)) vkCmdDraw(commands, vertices, 1, start, 0);
+    if (vertices && PrepareDraw()) m_Recorder.Record([vertices, start](VkCommandBuffer commands) { vkCmdDraw(commands, vertices, 1, start, 0); });
 }
 
 void C_LayerContext::DrawIndexed(UINT indices, UINT start, INT base)
 {
     C_Lock lock(m_Lock);
-    VkCommandBuffer commands;
     C_LayerBuffer* buffer = static_cast<C_LayerBuffer*>(m_IndexBuffer.Get());
-    if (!indices || !buffer || !PrepareDraw(commands)) return;
-    vkCmdBindIndexBuffer(commands, buffer->Buffer(), m_IndexOffset, m_IndexFormat == DXGI_FORMAT_R32_UINT ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16);
+    if (!indices || !buffer || !PrepareDraw()) return;
+    const VkIndexType type = m_IndexFormat == DXGI_FORMAT_R32_UINT ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16;
+    if (m_Recorded.indices != buffer->Buffer() || m_Recorded.indexOffset != m_IndexOffset || m_Recorded.indexType != type)
+    {
+        m_Recorder.Record([source = buffer->Buffer(), offset = m_IndexOffset, type](VkCommandBuffer commands) { vkCmdBindIndexBuffer(commands, source, offset, type); });
+        m_Recorded.indices = buffer->Buffer(); m_Recorded.indexOffset = m_IndexOffset; m_Recorded.indexType = type;
+    }
     buffer->MarkUsed();
-    vkCmdDrawIndexed(commands, indices, 1, start, base, 0);
+    m_Recorder.Record([indices, start, base](VkCommandBuffer commands) { vkCmdDrawIndexed(commands, indices, 1, start, base, 0); });
 }
 
 // ---- queries ---------------------------------------------------------------------
@@ -706,11 +656,11 @@ void C_LayerContext::Begin(ID3D11Asynchronous* asynchronous)
     C_LayerQuery& query = *static_cast<C_LayerQuery*>(static_cast<ID3D11Query*>(asynchronous));
     if (query.m_Desc.Query != D3D11_QUERY_OCCLUSION) return;
     // The query brackets whole render passes, so passes can begin inside it.
-    const VkCommandBuffer commands = Commands();
+    if (!Commands()) return;
     m_Owner->ReturnQuery(false, query.m_Slot);
     query.m_Slot = m_Owner->TakeQuery(false);
     if (query.m_Slot == UINT32_MAX) return;
-    vkCmdBeginQuery(commands, m_Owner->QueryPool(false), query.m_Slot, VK_QUERY_CONTROL_PRECISE_BIT);
+    m_Recorder.Record([pool = m_Owner->QueryPool(false), slot = query.m_Slot](VkCommandBuffer commands) { vkCmdBeginQuery(commands, pool, slot, VK_QUERY_CONTROL_PRECISE_BIT); });
     query.m_Active = true; query.m_Value = m_Owner->Core().RecordingValue();
 }
 
@@ -719,11 +669,12 @@ void C_LayerContext::End(ID3D11Asynchronous* asynchronous)
     if (!asynchronous) return;
     C_Lock lock(m_Lock);
     C_LayerQuery& query = *static_cast<C_LayerQuery*>(static_cast<ID3D11Query*>(asynchronous));
-    const VkCommandBuffer commands = Commands();
+    // Only an occlusion query has to end the pass; the engine places timestamps all through a frame.
+    if ((query.m_Desc.Query == D3D11_QUERY_OCCLUSION || !m_Owner->Core().Commands()) && !Commands()) return;
     if (query.m_Desc.Query == D3D11_QUERY_OCCLUSION)
     {
         // A flush in between ended the command buffer the query began in.
-        if (query.m_Active && query.m_Value == m_Owner->Core().RecordingValue()) vkCmdEndQuery(commands, m_Owner->QueryPool(false), query.m_Slot);
+        if (query.m_Active && query.m_Value == m_Owner->Core().RecordingValue()) m_Recorder.Record([pool = m_Owner->QueryPool(false), slot = query.m_Slot](VkCommandBuffer commands) { vkCmdEndQuery(commands, pool, slot); });
         else if (query.m_Active) ReportMissing("occlusion query across a flush");
         query.m_Active = false;
     }
@@ -731,7 +682,7 @@ void C_LayerContext::End(ID3D11Asynchronous* asynchronous)
     {
         m_Owner->ReturnQuery(true, query.m_Slot);
         query.m_Slot = m_Owner->TakeQuery(true);
-        if (query.m_Slot != UINT32_MAX) vkCmdWriteTimestamp2(commands, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, m_Owner->QueryPool(true), query.m_Slot);
+        if (query.m_Slot != UINT32_MAX) m_Recorder.Record([pool = m_Owner->QueryPool(true), slot = query.m_Slot](VkCommandBuffer commands) { vkCmdWriteTimestamp2(commands, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, pool, slot); });
     }
     query.m_Value = m_Owner->Core().RecordingValue();
 }

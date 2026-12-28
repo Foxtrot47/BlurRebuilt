@@ -211,6 +211,16 @@ bool C_Core::CreateDevice()
     return true;
 }
 
+void C_Core::RestorePipelineCache(const void* data, size_t bytes)
+{
+    // The driver ignores data from another driver or GPU.
+    VkPipelineCacheCreateInfo info = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO}; info.initialDataSize = bytes; info.pInitialData = data;
+    VkPipelineCache restored = VK_NULL_HANDLE;
+    if (vkCreatePipelineCache(m_Device, &info, nullptr, &restored) != VK_SUCCESS) return;
+    vkDestroyPipelineCache(m_Device, m_PipelineCache, nullptr);
+    m_PipelineCache = restored;
+}
+
 void C_Core::Enqueue(std::function<void(VkCommandBuffer)> work)
 {
     std::lock_guard<std::mutex> lock(m_PendingLock);
@@ -255,13 +265,19 @@ VkCommandBuffer C_Core::BeginFrame()
         { releases.push_back(std::move(m_Releases.front().second)); m_Releases.pop_front(); }
     }
     for (auto& release : releases) release();
-    for (size_t i = 0; i <= frame.setPool && i < frame.sets.size(); ++i) vkResetDescriptorPool(m_Device, frame.sets[i], 0);
-    frame.setPool = 0; frame.uploadBlock = 0; frame.uploadUsed = 0;
-    vkResetCommandPool(m_Device, frame.pool, 0);
-    VkCommandBufferBeginInfo begin = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO}; begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    vkBeginCommandBuffer(frame.commands, &begin);
-    vkCmdResetQueryPool(frame.commands, frame.timestamps, 0, 2);
-    vkCmdWriteTimestamp2(frame.commands, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, frame.timestamps, 0);
+    frame.uploadBlock = 0; frame.uploadUsed = 0;
+    m_Recorder.Record([this, now = &frame](VkCommandBuffer)
+    {
+        S_Frame& frame = *now;
+        for (size_t i = 0; i <= frame.setPool && i < frame.sets.size(); ++i) vkResetDescriptorPool(m_Device, frame.sets[i], 0);
+        frame.setPool = 0;
+        vkResetCommandPool(m_Device, frame.pool, 0);
+        VkCommandBufferBeginInfo begin = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO}; begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        vkBeginCommandBuffer(frame.commands, &begin);
+        vkCmdResetQueryPool(frame.commands, frame.timestamps, 0, 2);
+        vkCmdWriteTimestamp2(frame.commands, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, frame.timestamps, 0);
+        m_Current = &frame; m_Recorder.commands = frame.commands;
+    });
     m_Recording = true;
     return frame.commands;
 }
@@ -270,10 +286,6 @@ bool C_Core::EndFrame()
 {
     if (!m_Recording) return false;
     S_Frame& frame = m_Frames[m_Index];
-    const bool present = m_BackBuffer != UINT32_MAX;
-    if (present) Transition(frame.commands, m_BackBuffers[m_BackBuffer], VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
-    vkCmdWriteTimestamp2(frame.commands, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, frame.timestamps, 1);
-    vkEndCommandBuffer(frame.commands);
     m_Recording = false;
 
     // Taking the queue and advancing the value together keeps an object that a
@@ -284,6 +296,19 @@ bool C_Core::EndFrame()
         setup.swap(m_Setup);
         frame.value = ++m_Submitted;
     }
+    auto* work = new std::vector<std::function<void(VkCommandBuffer)>>(std::move(setup));
+    m_Recorder.Record([this, now = &frame, value = frame.value, work](VkCommandBuffer) { Submit(*now, value, *work); delete work; });
+    m_Recorder.Publish();
+    m_Index = (m_Index + 1) % FramesInFlight;
+    return !m_Error[0];
+}
+
+void C_Core::Submit(S_Frame& frame, uint64_t value, std::vector<std::function<void(VkCommandBuffer)>>& setup)
+{
+    const bool present = m_BackBuffer != UINT32_MAX;
+    if (present) Transition(frame.commands, m_BackBuffers[m_BackBuffer], VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+    vkCmdWriteTimestamp2(frame.commands, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, frame.timestamps, 1);
+    vkEndCommandBuffer(frame.commands);
     if (!setup.empty())
     {
         VkCommandBufferBeginInfo begin = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO}; begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
@@ -293,7 +318,7 @@ bool C_Core::EndFrame()
     }
     VkSemaphoreSubmitInfo wait = {VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO}, signal[2] = {{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO}, {VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO}};
     wait.semaphore = frame.acquired; wait.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-    signal[0].semaphore = m_Timeline; signal[0].value = frame.value; signal[0].stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    signal[0].semaphore = m_Timeline; signal[0].value = value; signal[0].stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
     if (present) { signal[1].semaphore = m_Rendered[m_BackBuffer]; signal[1].stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT; }
     VkCommandBufferSubmitInfo commands[2] = {{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO}, {VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO}};
     commands[0].commandBuffer = frame.setup; commands[1].commandBuffer = frame.commands;
@@ -302,7 +327,13 @@ bool C_Core::EndFrame()
     submit.commandBufferInfoCount = setup.empty() ? 1 : 2; submit.pCommandBufferInfos = setup.empty() ? commands + 1 : commands;
     submit.signalSemaphoreInfoCount = present ? 2 : 1; submit.pSignalSemaphoreInfos = signal;
     VkResult result = vkQueueSubmit2(m_Graphics, 1, &submit, VK_NULL_HANDLE);
-    if (result != VK_SUCCESS) return Fail("vkQueueSubmit2", result);
+    if (result != VK_SUCCESS)
+    {
+        Fail("vkQueueSubmit2", result);
+        VkSemaphoreSignalInfo done = {VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO}; done.semaphore = m_Timeline; done.value = value;
+        vkSignalSemaphore(m_Device, &done); // nothing will complete this frame, and the render thread may wait for it
+        return;
+    }
     if (present)
     {
         VkPresentInfoKHR info = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
@@ -311,10 +342,8 @@ bool C_Core::EndFrame()
         result = vkQueuePresentKHR(m_Graphics, &info);
         m_BackBuffer = UINT32_MAX;
         if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR) m_Rebuild = true;
-        else if (result != VK_SUCCESS) return Fail("vkQueuePresentKHR", result);
+        else if (result != VK_SUCCESS) Fail("vkQueuePresentKHR", result);
     }
-    m_Index = (m_Index + 1) % FramesInFlight;
-    return true;
 }
 
 bool C_Core::SupportsLinearOutput() const
@@ -385,14 +414,38 @@ void C_Core::DestroySwapchain()
     m_Swapchain = VK_NULL_HANDLE;
 }
 
+void C_Core::Present(VkImage image, VkExtent2D extent, bool vsync, bool linear)
+{
+    RECT client = {};
+    if (!m_Surface || !GetClientRect(m_Window, &client) || !client.right || !client.bottom) return; // minimised
+    // Creating a swapchain can send messages to the window, so its own thread
+    // does that, with the recorder idle.
+    if (!m_Swapchain || m_Rebuild || m_Vsync != vsync || m_Linear != linear)
+    {
+        m_Recorder.Drain();
+        if (!CreateSwapchain(vsync, linear)) return;
+    }
+    m_Recorder.Record([this, image, extent, vsync, linear](VkCommandBuffer commands)
+    {
+        if (m_Rebuild) return; // the next Present makes a new one
+        S_Image* target = AcquireBackBuffer(vsync, linear);
+        if (!target) return;
+        Transition(commands, *target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        VkImageBlit region = {}; region.srcSubresource = region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        region.srcOffsets[1] = {int32_t(extent.width), int32_t(extent.height), 1}; region.dstOffsets[1] = {int32_t(target->extent.width), int32_t(target->extent.height), 1};
+        const bool same = extent.width == target->extent.width && extent.height == target->extent.height;
+        vkCmdBlitImage(commands, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, target->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region, same ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
+    });
+}
+
 S_Image* C_Core::AcquireBackBuffer(bool vsync, bool linear)
 {
-    if (!m_Surface || !m_Recording) return nullptr;
+    if (!m_Surface || !m_Current) return nullptr;
     if (m_BackBuffer != UINT32_MAX) return &m_BackBuffers[m_BackBuffer];
     for (int attempt = 0; attempt < 2; ++attempt)
     {
         if ((!m_Swapchain || m_Rebuild || m_Vsync != vsync || m_Linear != linear) && !CreateSwapchain(vsync, linear)) return nullptr;
-        const VkResult result = vkAcquireNextImageKHR(m_Device, m_Swapchain, UINT64_MAX, m_Frames[m_Index].acquired, VK_NULL_HANDLE, &m_BackBuffer);
+        const VkResult result = vkAcquireNextImageKHR(m_Device, m_Swapchain, UINT64_MAX, m_Current->acquired, VK_NULL_HANDLE, &m_BackBuffer);
         if (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR)
         {
             m_Rebuild = result == VK_SUBOPTIMAL_KHR;
@@ -402,6 +455,7 @@ S_Image* C_Core::AcquireBackBuffer(bool vsync, bool linear)
         m_BackBuffer = UINT32_MAX;
         if (result != VK_ERROR_OUT_OF_DATE_KHR) { Fail("vkAcquireNextImageKHR", result); return nullptr; }
         m_Rebuild = true;
+        if (m_Recorder.Running()) return nullptr;
     }
     return nullptr;
 }
@@ -427,7 +481,7 @@ S_Slice C_Core::Upload(VkDeviceSize bytes, VkDeviceSize alignment)
 
 VkDescriptorSet C_Core::AllocateSet(VkDescriptorSetLayout layout)
 {
-    S_Frame& frame = m_Frames[m_Index];
+    S_Frame& frame = *m_Current;
     for (;;)
     {
         const bool fresh = frame.setPool == frame.sets.size();
@@ -507,6 +561,7 @@ void C_Core::Transition(VkCommandBuffer commands, S_Image& image, VkImageLayout 
 
 void C_Core::Shutdown()
 {
+    m_Recorder.Stop();
     if (m_Device)
     {
         vkDeviceWaitIdle(m_Device);

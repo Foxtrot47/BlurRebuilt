@@ -255,12 +255,15 @@ bool VulkanRequested()
 }
 HRESULT CreateVulkan(const DXGI_SWAP_CHAIN_DESC& desc, IDXGISwapChain** chain, ID3D11Device** device)
 {
-    char library[MAX_PATH] = {}, debug[2] = {};
+    char library[MAX_PATH] = {}, cache[MAX_PATH] = {}, debug[2] = {};
     GetModuleFileNameA(nullptr, library, MAX_PATH);
     if (char* name = strrchr(library, '\\')) *name = 0;
     strcat_s(library, "\\vulkan");
+    // BLUR_VULKAN_CACHE moves the stored pipelines, so that scripted runs keep their own.
+    if (!GetEnvironmentVariableA("BLUR_VULKAN_CACHE", cache, sizeof(cache)) && GetEnvironmentVariableA("LOCALAPPDATA", cache, sizeof(cache)))
+        strcat_s(cache, "\\Bizarre Creations\\Blur\\vulkan");
     GetEnvironmentVariableA("BLUR_VULKAN_DEBUG", debug, sizeof(debug));
-    const Vulkan::S_LayerOptions options = {library, debug[0] == '1', [](const char* text) { Blur2PCAutomation::LogF("%s", text); }};
+    const Vulkan::S_LayerOptions options = {library, cache, debug[0] == '1', [](const char* text) { Blur2PCAutomation::LogF("%s", text); }};
     return Vulkan::CreateDeviceAndSwapChain(options, desc, chain, device);
 }
 }
@@ -744,6 +747,35 @@ namespace
 	}
 }
 
+// [Blur2PC] BLUR2PC_NOPRESENT=1, for timing: Windows may hold a window's presents to the display's
+// refresh rate whatever its vsync setting is, which hides the renderer's own speed. This submits the
+// frame without showing it and, like a swap chain, lets the CPU run at most two frames ahead.
+static HRESULT FinishWithoutPresent(ID3D11Device* device)
+{
+    static ID3D11Query* frames[2] = {};
+    static unsigned frame = 0, count = 0;
+    static LONGLONG waited = 0;
+    static double reported = Blur2PCAutomation::Now();
+    ID3D11DeviceContext* context = nullptr;
+    device->GetImmediateContext(&context);
+    ID3D11Query*& oldest = frames[frame++ % 2];
+    LARGE_INTEGER start, end, frequency;
+    QueryPerformanceCounter(&start);
+    HRESULT hr = S_FALSE;
+    while (oldest && (hr = context->GetData(oldest, nullptr, 0, D3D11_ASYNC_GETDATA_DONOTFLUSH)) == S_FALSE) YieldProcessor();
+    QueryPerformanceCounter(&end); QueryPerformanceFrequency(&frequency);
+    waited += end.QuadPart - start.QuadPart; ++count;
+    const D3D11_QUERY_DESC desc = { D3D11_QUERY_EVENT, 0 };
+    if (!oldest) hr = device->CreateQuery(&desc, &oldest);
+    if (SUCCEEDED(hr)) { context->End(oldest); context->Flush(); }
+    context->Release();
+    if (Blur2PCAutomation::Now() - reported >= 5.0)
+    {
+        Blur2PCAutomation::LogF("unpresented %.1f fps, waiting for the GPU %.3f ms", count / (Blur2PCAutomation::Now() - reported), waited * 1000.0 / frequency.QuadPart / count);
+        reported = Blur2PCAutomation::Now(); count = 0; waited = 0;
+    }
+    return hr;
+}
 bool C_PCD3D11GameDevice::Present()
 {
     if(!m_pSwapChain)return false;
@@ -848,7 +880,8 @@ bool C_PCD3D11GameDevice::Present()
         BOOL fullscreen=FALSE;m_pSwapChain->GetFullscreenState(&fullscreen,nullptr);
         if(!fullscreen)presentFlags=DXGI_PRESENT_ALLOW_TEARING;
     }
-    HRESULT hr=m_pSwapChain->Present(syncInterval,presentFlags);
+    static const bool bench = getenv("BLUR2PC_NOPRESENT") != nullptr;
+    HRESULT hr=bench ? FinishWithoutPresent(m_pd3dDevice) : m_pSwapChain->Present(syncInterval,presentFlags);
     if (FAILED(hr))
     {
         static unsigned presentFailures = 0;

@@ -9,10 +9,13 @@
 #include "D3D11Stubs.h"
 #include <array>
 #include <atomic>
+#include <condition_variable>
 #include <cstring>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 #include <wrl/client.h>
@@ -21,6 +24,36 @@ namespace Display { namespace Vulkan {
 
 class C_LayerDevice;
 void ReportMissing(const char* method);
+
+const uint32_t VertexSlots = 32;
+// Feeds inputs a layout leaves out. The engine binds slots from 0 up and its own
+// constant streams at 29 to 31 (D3D11InputLayout.cpp).
+const uint32_t ZeroSlot = 28;
+
+// Recursive, and inline when no other thread wants it: the engine makes
+// thousands of context calls a frame, nearly all from one thread.
+class C_ContextLock
+{
+public:
+    void lock()
+    {
+        const DWORD self = GetCurrentThreadId();
+        if (m_Owner.load(std::memory_order_relaxed) == self) { ++m_Depth; return; }
+        LONG expected = 0;
+        if (!m_State.compare_exchange_strong(expected, 1, std::memory_order_acquire)) Wait();
+        m_Owner.store(self, std::memory_order_relaxed); m_Depth = 1;
+    }
+    void unlock()
+    {
+        if (--m_Depth) return;
+        m_Owner.store(0, std::memory_order_relaxed);
+        if (m_State.exchange(0, std::memory_order_release) == 2) WakeByAddressSingle(&m_State);
+    }
+private:
+    void Wait() { LONG waiting = 2; while (m_State.exchange(2, std::memory_order_acquire) != 0) WaitOnAddress(&m_State, &waiting, sizeof(waiting), INFINITE); }
+    std::atomic<LONG> m_State{0}; // 0 free, 1 held, 2 held with waiters
+    std::atomic<DWORD> m_Owner{0}; unsigned m_Depth = 0;
+};
 
 class C_PrivateData
 {
@@ -76,6 +109,7 @@ public:
 
     // Constant buffers live in CPU memory. The first draw that uses new
     // contents in a frame copies them to upload memory; later draws share it.
+    UINT Bytes() const { return m_Desc.ByteWidth; }
     bool IsConstant() const { return (m_Desc.BindFlags & D3D11_BIND_CONSTANT_BUFFER) != 0; }
     void* Shadow() { m_SliceValue = 0; return m_Shadow.data(); }
     S_Slice ConstantSlice();
@@ -105,13 +139,24 @@ public:
     bool IsStaging() const { return staging.buffer != VK_NULL_HANDLE; }
     UINT Subresources() const { return levels * layers; }
     // Moves the given subresources to a layout, skipping those already there.
-    void Transition(VkCommandBuffer commands, VkImageLayout layout, UINT level, UINT levelCount, UINT layer, UINT layerCount);
+    void Transition(C_Recorder& recorder, VkImageLayout layout, UINT level, UINT levelCount, UINT layer, UINT layerCount);
+
+    // A clear waits for the next use of its subresource. A render pass performs
+    // it on load, which costs almost nothing; any other use records it first.
+    // The waiting subresource has the undefined layout, so no use overlooks it.
+    struct S_Clear { UINT subresource; DXGI_FORMAT view; VkClearValue value, stored; VkImageLayout before; }; // stored: as the image's own format has it
+    void DeferClear(const S_Clear& clear);
+    // Takes the clear for a pass, moving the subresource to the pass's layout.
+    bool TakeClear(C_Recorder& recorder, VkImageLayout layout, UINT level, UINT layer, DXGI_FORMAT view, VkClearValue& value);
+    std::vector<S_Clear> clears;
 
     VkImage image = VK_NULL_HANDLE; VmaAllocation memory = nullptr;
     S_Buffer staging; uint64_t stagingUsed = 0;
     const S_Format* format = nullptr; DXGI_FORMAT dxgi = DXGI_FORMAT_UNKNOWN;
     VkExtent3D extent = {}; UINT levels = 1, layers = 1, samples = 1; bool volume = false;
     std::vector<VkImageLayout> layouts;
+    bool readable = false; // every subresource is in the sampled layout
+    void NoteLayouts() { readable = true; for (VkImageLayout layout : layouts) readable &= layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL; }
 };
 
 template<class I, class T_Desc, D3D11_RESOURCE_DIMENSION Dimension> class C_LayerTexture : public C_Child<I, ID3D11Resource>, public C_Texture
@@ -138,6 +183,7 @@ public:
         : C_Child<I, ID3D11View>(device), m_Range(range), m_Texture(TextureOf(resource)), m_Resource(resource), m_Desc(desc) { resource->AddRef(); }
     void STDMETHODCALLTYPE GetResource(ID3D11Resource** resource) override { m_Resource->AddRef(); *resource = m_Resource; }
     void STDMETHODCALLTYPE GetDesc(T_Desc* desc) override { *desc = m_Desc; }
+    const T_Desc& Desc() const { return m_Desc; }
     const S_ViewRange m_Range; C_Texture* const m_Texture;
 private:
     ~C_LayerView() override;
@@ -155,7 +201,14 @@ public:
     void STDMETHODCALLTYPE GetDesc(T_Desc* desc) override { *desc = m_Desc; }
     const T_Desc m_Desc;
 };
-typedef C_LayerState<ID3D11BlendState, D3D11_BLEND_DESC> C_LayerBlend;
+// Blend state in the form pipelines are compared by: unused fields are zero.
+struct S_BlendKey { D3D11_BLEND_DESC desc; uint64_t id; explicit S_BlendKey(const D3D11_BLEND_DESC& from); };
+class C_LayerBlend : public C_LayerState<ID3D11BlendState, D3D11_BLEND_DESC>
+{
+public:
+    C_LayerBlend(C_LayerDevice* device, const D3D11_BLEND_DESC& desc) : C_LayerState(device, desc), m_Key(desc) {}
+    const S_BlendKey m_Key;
+};
 typedef C_LayerState<ID3D11DepthStencilState, D3D11_DEPTH_STENCIL_DESC> C_LayerDepth;
 typedef C_LayerState<ID3D11RasterizerState, D3D11_RASTERIZER_DESC> C_LayerRaster;
 class C_LayerSampler : public C_LayerState<ID3D11SamplerState, D3D11_SAMPLER_DESC>
@@ -176,8 +229,10 @@ struct S_Shader
     std::vector<S_Binding> bindings;
     std::vector<uint32_t> inputs; // vertex input locations
     VkDescriptorSetLayout layout = VK_NULL_HANDLE;
-    uint32_t id = 0;
+    VkDescriptorUpdateTemplate update = VK_NULL_HANDLE; // reads one S_Descriptor per binding
+    std::string name; uint64_t id = 0; // the name is a hash of the module, the same in every run
 };
+union S_Descriptor { VkDescriptorImageInfo image; VkDescriptorBufferInfo buffer; };
 template<class I> class C_LayerShader : public C_Child<I>
 {
 public:
@@ -190,9 +245,9 @@ typedef C_LayerShader<ID3D11PixelShader> C_LayerPixelShader;
 class C_LayerInputLayout : public C_Child<ID3D11InputLayout>
 {
 public:
-    explicit C_LayerInputLayout(C_LayerDevice* device);
+    using C_Child::C_Child;
     std::vector<VkVertexInputAttributeDescription> m_Attributes; uint32_t m_InstanceSlots = 0;
-    const uint32_t m_Id;
+    uint64_t m_Id = 0; // from the contents, so equal layouts share pipelines
 };
 
 class C_LayerQuery : public C_Child<ID3D11Query, ID3D11Asynchronous>
@@ -207,10 +262,32 @@ private:
     ~C_LayerQuery() override;
 };
 
+// Everything a draw needs that is not dynamic state. Stored on disk and compared
+// as bytes: zero it before filling it in.
+struct S_PipelineKey
+{
+    uint64_t vertex, pixel, layout;
+    uint32_t mask; VkFormat colours[8], depth; uint32_t samples, topologyClass;
+    D3D11_BLEND_DESC blend; uint32_t fill, clip;
+    bool operator==(const S_PipelineKey& other) const { return !memcmp(this, &other, sizeof(other)); }
+};
+struct S_PipelineRecord
+{
+    unsigned long long check; S_PipelineKey key; char vertex[48], pixel[48];
+    uint32_t instanceSlots, elementCount; VkVertexInputAttributeDescription elements[VertexSlots];
+};
+struct S_Program { VkPipeline pipeline = VK_NULL_HANDLE; VkPipelineLayout layout = VK_NULL_HANDLE; uint32_t slots = 0; }; // slots: vertex streams read
+// The same choice as S_PipelineKey, small enough to look up for every draw.
+struct S_DrawKey
+{
+    uint64_t vertex, pixel, layout, blend, pass; uint32_t mask, topologyClass, fill, clip;
+    bool operator==(const S_DrawKey& other) const { return !memcmp(this, &other, sizeof(other)); }
+};
+
 class C_LayerContext : public C_ContextStubs
 {
 public:
-    explicit C_LayerContext(C_LayerDevice* device) : m_Owner(device) {}
+    explicit C_LayerContext(C_LayerDevice* device);
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** object) override;
     ULONG STDMETHODCALLTYPE AddRef() override;
     ULONG STDMETHODCALLTYPE Release() override;
@@ -277,7 +354,7 @@ public:
     HRESULT STDMETHODCALLTYPE GetData(ID3D11Asynchronous* query, void* data, UINT bytes, UINT flags) override;
 
 private:
-    typedef std::lock_guard<std::recursive_mutex> C_Guard;
+    typedef std::lock_guard<C_ContextLock> C_Guard;
     template<class T> using C_Ref = Microsoft::WRL::ComPtr<T>;
     struct S_Stage
     {
@@ -286,7 +363,7 @@ private:
         std::array<C_Ref<ID3D11Buffer>, 14> constants;
         // The set is rebuilt when a binding changes, not when constants do:
         // those only move the dynamic offsets.
-        bool setsDirty = true; uint64_t setValue = 0; VkDescriptorSet set = VK_NULL_HANDLE;
+        bool setsDirty = true; uint64_t setValue = 0;
         const S_Shader* setShader = nullptr; std::array<VkBuffer, 14> setBuffers = {};
     };
     template<class T, size_t N> static void Fetch(const std::array<C_Ref<T>, N>& from, UINT start, UINT count, T** to)
@@ -299,13 +376,15 @@ private:
     void SetViews(S_Stage& stage, UINT start, UINT count, ID3D11ShaderResourceView* const* views);
     bool IsTarget(const C_Texture* texture) const;
     void EndPass();
-    bool PrepareDraw(VkCommandBuffer& commands);
-    bool BindStage(VkCommandBuffer commands, VkPipelineLayout layout, UINT index, const S_Shader& shader);
+    bool BeginPass();
+    bool PrepareDraw();
+    bool BindStage(VkPipelineLayout layout, UINT index, const S_Shader& shader);
 
-    VkCommandBuffer Commands(); // starts a frame when none is recording; ends any render pass
+    bool Commands(); // starts a frame when none is recording; ends any render pass
+    C_Recorder& m_Recorder;
     C_LayerDevice* const m_Owner;
     C_PrivateData m_Private;
-    std::recursive_mutex m_Lock; // the engine enables ID3D11Multithread protection
+    C_ContextLock m_Lock; // the engine enables ID3D11Multithread protection
 
     C_Ref<ID3D11VertexShader> m_VertexShader; C_Ref<ID3D11PixelShader> m_PixelShader; C_Ref<ID3D11InputLayout> m_Layout;
     S_Stage m_Stages[2];
@@ -317,14 +396,28 @@ private:
     float m_BlendFactor[4] = {1, 1, 1, 1}; UINT m_SampleMask = ~0u, m_StencilReference = 0;
     std::vector<D3D11_VIEWPORT> m_Viewports; D3D11_RECT m_Scissor = {};
     bool m_InPass = false;
+    // What the command buffer already has. The references keep a freed state
+    // object's address from being taken for a new one.
+    struct S_Recorded
+    {
+        uint64_t value = 0; VkPipeline pipeline = VK_NULL_HANDLE; VkViewport viewport = {}; VkRect2D scissor = {}; float blend[4] = {};
+        D3D11_PRIMITIVE_TOPOLOGY topology = D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED; UINT stencil = 0; bool raster = false, depth = false;
+        C_Ref<ID3D11RasterizerState> rasterState; C_Ref<ID3D11DepthStencilState> depthState;
+        VkBuffer vertices[VertexSlots] = {}; VkDeviceSize offsets[VertexSlots] = {}, strides[VertexSlots] = {};
+        VkBuffer indices = VK_NULL_HANDLE; VkDeviceSize indexOffset = 0; VkIndexType indexType = VK_INDEX_TYPE_UINT16;
+    } m_Recorded;
+    VkExtent2D m_PassArea = {}; S_PipelineKey m_PassKey = {}; uint64_t m_PassId = 0; // target formats and samples of the current pass
+    S_DrawKey m_LastKey = {}; const S_Program* m_LastProgram = nullptr;
+    bool ClearInPass(const C_Texture& texture, const S_ViewRange& range, VkImageAspectFlags aspect, const VkClearValue& value);
 };
 
 class C_LayerDevice : public C_DeviceStubs
 {
 public:
-    // library is the output folder of compile_spirv.py.
-    explicit C_LayerDevice(C_Core& core, const std::string& library = std::string());
-    C_LayerDevice(std::unique_ptr<C_Core> core, const std::string& library) : C_LayerDevice(*core, library) { m_OwnedCore = std::move(core); }
+    // library is the output folder of compile_spirv.py; cache is where pipelines
+    // are kept between runs, or empty.
+    explicit C_LayerDevice(C_Core& core, const std::string& library = std::string(), const std::string& cache = std::string());
+    C_LayerDevice(std::unique_ptr<C_Core> core, const std::string& library, const std::string& cache) : C_LayerDevice(*core, library, cache) { m_OwnedCore = std::move(core); }
     size_t ShaderCount() const { return m_ShaderNames.size(); }
     C_Core& Core() { return m_Core; }
     C_LayerContext& Context() { return m_Context; }
@@ -357,17 +450,10 @@ public:
     HRESULT STDMETHODCALLTYPE CreateQuery(const D3D11_QUERY_DESC* desc, ID3D11Query** query) override;
     HRESULT STDMETHODCALLTYPE CheckMultisampleQualityLevels(DXGI_FORMAT format, UINT samples, UINT* levels) override;
 
-    // Everything a draw needs that is not dynamic state.
-    struct S_PipelineKey
-    {
-        uint32_t vertex, pixel, layout, mask;
-        VkFormat colours[8], depth; uint32_t samples, topologyClass;
-        D3D11_BLEND_DESC blend; uint32_t fill, clip; float biasClamp;
-        bool operator==(const S_PipelineKey& other) const { return !memcmp(this, &other, sizeof(other)); }
-    };
-    VkPipeline Pipeline(const S_PipelineKey& key, const S_Shader& vertex, const S_Shader* pixel, const C_LayerInputLayout* input);
-    VkPipelineLayout ProgramLayout(const S_Shader& vertex, const S_Shader* pixel);
-    size_t PipelineCount() const { return m_Pipelines.size(); }
+    // Any thread may have built it; only the drawing thread may ask.
+    // key and blend describe the pass and blend state that draw refers to by id.
+    const S_Program& Program(const S_DrawKey& draw, S_PipelineKey key, const D3D11_BLEND_DESC& blend, const S_Shader& vertex, const S_Shader* pixel, const C_LayerInputLayout* input);
+    size_t PipelineCount() const { return m_Programs.size(); }
 
     // Stand-ins for unbound slots, which D3D11 reads as zero.
     VkImageView NullView(VkImageViewType type) const { return type == VK_IMAGE_VIEW_TYPE_3D ? m_NullViews[2] : type == VK_IMAGE_VIEW_TYPE_CUBE ? m_NullViews[1] : m_NullViews[0]; }
@@ -381,10 +467,25 @@ private:
     virtual ~C_LayerDevice();
     bool CreateNullObjects();
     const S_Shader* FindShader(const void* code, size_t bytes);
-    struct S_KeyHash { size_t operator()(const S_PipelineKey& key) const; };
+    const S_Shader* LoadShader(const std::string& name);
+    struct S_KeyHash { size_t operator()(const S_PipelineKey& key) const; size_t operator()(const S_DrawKey& key) const; };
     std::string m_Library; std::mutex m_ShaderLock;
     std::unordered_map<unsigned long long, std::string> m_ShaderNames; std::unordered_map<std::string, S_Shader*> m_Shaders;
-    std::unordered_map<S_PipelineKey, VkPipeline, S_KeyHash> m_Pipelines; std::unordered_map<uint64_t, VkPipelineLayout> m_Layouts;
+    std::unordered_map<S_DrawKey, S_Program, S_KeyHash> m_Programs; // the drawing thread's own; needs no lock
+    std::mutex m_LayoutLock; std::map<std::pair<uint64_t, uint64_t>, VkPipelineLayout> m_Layouts;
+
+    S_Program Build(const S_PipelineKey& key, const S_Shader& vertex, const S_Shader* pixel, const VkVertexInputAttributeDescription* elements, uint32_t elementCount, uint32_t instanceSlots);
+    VkPipelineLayout ProgramLayout(const S_Shader& vertex, const S_Shader* pixel);
+    void StartPipelines(const std::string& cache);
+    void StopPipelines();
+    void BuildQueued();
+    void SaveLoop();
+    struct S_Build { enum { Queued, Taken, Building, Done } state = Queued; S_Program program; };
+    std::string m_Cache; std::vector<S_PipelineRecord> m_Records; std::vector<std::thread> m_Threads;
+    std::atomic<size_t> m_NextRecord{0}; std::atomic<unsigned> m_WorkersLeft{0}; std::atomic<bool> m_Stop{false};
+    std::mutex m_BuildLock; std::condition_variable m_BuildDone, m_StopSaving; // the lock guards the rest
+    std::unordered_map<S_PipelineKey, S_Build, S_KeyHash> m_Builds; std::vector<S_PipelineRecord> m_NewRecords;
+    unsigned m_LateBuilds = 0; double m_LateMilliseconds = 0, m_LateWorst = 0;
     VkDescriptorSetLayout m_EmptyLayout = VK_NULL_HANDLE;
     VkImage m_NullImages[2] = {}; VmaAllocation m_NullMemory[2] = {}; VkImageView m_NullViews[3] = {}; VkSampler m_NullSampler = VK_NULL_HANDLE; S_Buffer m_NullBuffer;
     std::mutex m_QueryLock; VkQueryPool m_QueryPools[2] = {}; std::vector<uint32_t> m_FreeQueries[2];

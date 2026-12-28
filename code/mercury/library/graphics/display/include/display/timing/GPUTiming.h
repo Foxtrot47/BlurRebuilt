@@ -34,6 +34,7 @@ public:
 	static void EndFrame();
 
 	#ifdef PLATFORM_PC
+	static void LogAverages();		// [Blur2PC] each pass since the last call, to automation.log
 	static void ReleaseQueries();	// [Blur2PC] before the D3D9 device is destroyed
 	#endif
 
@@ -63,6 +64,8 @@ public:
 	ID3D11Query*							m_pQueries[m_FrameCount][m_PairCount][2]; // [Blur1PCDX11] Native timestamp queries.
 	U32											m_PairsUsed[m_FrameCount];
 	U64											m_DisplayTime;
+	U64											m_SumTime;
+	U32											m_SumFrames;
 	#endif
 
 	static Util::C_List<C_GPUTimingStats>		m_StatsList;

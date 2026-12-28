@@ -173,6 +173,16 @@ static C_Images Run(ID3D11Device* device, std::map<std::string, UINT64>& numbers
     s.Begin(DXGI_FORMAT_R8G8B8A8_UNORM_SRGB); blend(D3D11_BLEND_SRC_ALPHA, D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_OP_ADD); s.Quad(s.colour.Get(), 1); images["sRGB target blend"] = s.Read();
     s.Begin(DXGI_FORMAT_B8G8R8A8_UNORM, 4); s.Triangle(.5f, 0xffffffff); images["4x MSAA resolve"] = s.Read();
 
+    // Clears the layer defers: never drawn to, repeated, inside a pass, and sampled before any draw.
+    const float orange[4] = {.8f, .4f, .1f, .6f}, teal[4] = {.1f, .5f, .5f, 1};
+    s.Begin(DXGI_FORMAT_R8G8B8A8_UNORM_SRGB); context->ClearRenderTargetView(s.rtv.Get(), teal); context->ClearRenderTargetView(s.rtv.Get(), orange); images["clear without a draw"] = s.Read();
+    s.Begin(); s.Triangle(.3f, 0xff0000ff, -.2f); context->ClearRenderTargetView(s.rtv.Get(), orange); s.Triangle(.6f, 0xff00ff00); images["colour clear in a pass"] = s.Read();
+    s.Begin(); s.Triangle(.3f, 0xff0000ff, -.2f); context->ClearDepthStencilView(s.dsv.Get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1, 0); s.Triangle(.6f, 0xff00ff00); images["depth clear in a pass"] = s.Read();
+    s.Begin(); first = s.target; firstView = s.rtv; context->ClearRenderTargetView(firstView.Get(), teal); device->CreateShaderResourceView(first.Get(), nullptr, &read);
+    s.Begin(); context->PSSetShaderResources(0, 1, read.GetAddressOf()); s.Sampler(D3D11_FILTER_MIN_MAG_MIP_LINEAR, D3D11_TEXTURE_ADDRESS_CLAMP); s.Quad(s.textured.Get(), 1); images["sample a cleared texture"] = s.Read();
+    s.Begin(); s.Triangle(.5f, 0xffffffff, -.2f); context->ClearRenderTargetView(firstView.Get(), orange); s.Triangle(.4f, 0xff20ff20, .2f); // a clear of something else must not disturb the pass
+    context->PSSetShaderResources(0, 1, read.GetAddressOf()); blend(D3D11_BLEND_ONE, D3D11_BLEND_ONE, D3D11_BLEND_OP_ADD); s.Quad(s.textured.Get(), 1); images["clear another texture in a pass"] = s.Read();
+
     s.Begin(); const D3D11_QUERY_DESC occlusion = {D3D11_QUERY_OCCLUSION, 0}; ComPtr<ID3D11Query> seen, hidden; device->CreateQuery(&occlusion, &seen); device->CreateQuery(&occlusion, &hidden);
     context->Begin(seen.Get()); s.Triangle(.5f, 0xffffffff); context->End(seen.Get()); context->Begin(hidden.Get()); s.Triangle(.7f, 0xffffffff); context->End(hidden.Get());
     UINT64 count = 0; while (context->GetData(seen.Get(), &count, sizeof(count), 0) == S_FALSE) {} numbers["visible samples"] = count;
@@ -183,13 +193,13 @@ static C_Images Run(ID3D11Device* device, std::map<std::string, UINT64>& numbers
 
 int main(int argc, char** argv)
 {
-    if (argc < 2) { puts("usage: vulkan_draw_reference <gen> [effects]"); return 2; }
+    if (argc < 2) { puts("usage: vulkan_draw_reference <gen> [effects|cache=<folder>]"); return 2; }
     g_root = argv[1];
     ComPtr<ID3D11Device> native; if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &native, nullptr, nullptr))) return 1;
     std::map<std::string, UINT64> expectedNumbers, actualNumbers;
     const C_Images expected = Run(native.Get(), expectedNumbers);
     Display::Vulkan::C_Core core; if (!core.Initialise(nullptr, true)) { printf("FAIL %s\n", core.Error()); return 1; }
-    auto* device = new Display::Vulkan::C_LayerDevice(core, g_root + "/vulkan");
+    auto* device = new Display::Vulkan::C_LayerDevice(core, g_root + "/vulkan", argc > 2 && !strncmp(argv[2], "cache=", 6) ? argv[2] + 6 : "");
     int failures = 0;
     {
         const C_Images actual = Run(device, actualNumbers);
@@ -203,7 +213,7 @@ int main(int argc, char** argv)
         for (const auto& item : expectedNumbers) if (actualNumbers[item.first] != item.second) { printf("FAIL %s: %llu, D3D11 has %llu\n", item.first.c_str(), actualNumbers[item.first], item.second); ++failures; }
         printf("%zu scenes and %zu counters compared, %zu pipelines\n", expected.size(), expectedNumbers.size(), device->PipelineCount());
     }
-    if (argc > 2)
+    if (argc > 2 && !strcmp(argv[2], "effects"))
     {
         unsigned loaded = 0, bad = 0;
         for (const auto& item : std::filesystem::recursive_directory_iterator(g_root + "/fx11/effects"))
