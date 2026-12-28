@@ -187,6 +187,12 @@ static C_Images Run(ID3D11Device* device, std::map<std::string, UINT64>& numbers
     context->Begin(seen.Get()); s.Triangle(.5f, 0xffffffff); context->End(seen.Get()); context->Begin(hidden.Get()); s.Triangle(.7f, 0xffffffff); context->End(hidden.Get());
     UINT64 count = 0; while (context->GetData(seen.Get(), &count, sizeof(count), 0) == S_FALSE) {} numbers["visible samples"] = count;
     count = 77; while (context->GetData(hidden.Get(), &count, sizeof(count), 0) == S_FALSE) {} numbers["hidden samples"] = count;
+    // A submit inside a query, as when a loader thread maps a staging resource, must not lose the samples on either side.
+    s.Begin(); ComPtr<ID3D11Query> split, dropped; device->CreateQuery(&occlusion, &split); device->CreateQuery(&occlusion, &dropped);
+    context->Begin(split.Get()); s.Triangle(.7f, 0xffffffff); context->Flush(); context->Flush(); s.Triangle(.3f, 0xffffffff, -.2f); context->End(split.Get());
+    context->Begin(dropped.Get()); s.Triangle(.2f, 0xffffffff, -.3f); context->Flush(); dropped.Reset(); // released while open
+    count = 77; const ULONGLONG limit = GetTickCount64() + 2000;
+    while (context->GetData(split.Get(), &count, sizeof(count), 0) == S_FALSE && GetTickCount64() < limit) {} numbers["samples across a flush"] = count;
     context->ClearState(); context->Flush();
     return images;
 }

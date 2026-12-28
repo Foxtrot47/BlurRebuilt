@@ -565,14 +565,27 @@ C_LayerContext::C_LayerContext(C_LayerDevice* device) : m_Recorder(device->Core(
 bool C_LayerContext::Commands()
 {
     EndPass();
-    return m_Owner->Core().Commands() || m_Owner->Core().BeginFrame();
+    return StartFrame();
+}
+
+bool C_LayerContext::StartFrame()
+{
+    if (m_Owner->Core().Commands()) return true;
+    if (!m_Owner->Core().BeginFrame()) return false;
+    for (C_LayerQuery* query : m_ActiveQueries) OpenQuery(*query);
+    return true;
+}
+
+bool C_LayerContext::Submit()
+{
+    for (C_LayerQuery* query : m_ActiveQueries) CloseQuery(*query);
+    return m_Owner->Core().EndFrame();
 }
 
 void C_LayerContext::Flush()
 {
     C_Lock lock(m_Lock);
-    Commands(); // resources created since the last submit still need their setup
-    m_Owner->Core().EndFrame();
+    if (Commands()) Submit(); // resources created since the last submit still need their setup
 }
 
 bool C_LayerContext::Present(ID3D11Texture2D* buffer, bool vsync, bool linear)
@@ -583,7 +596,7 @@ bool C_LayerContext::Present(ID3D11Texture2D* buffer, bool vsync, bool linear)
     C_Texture& texture = *TextureOf(buffer);
     texture.Transition(m_Recorder, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, 0, 1, 0, 1);
     core.Present(texture.image, {texture.extent.width, texture.extent.height}, vsync, linear);
-    return core.EndFrame();
+    return Submit();
 }
 
 HRESULT C_LayerContext::Map(ID3D11Resource* resource, UINT subresource, D3D11_MAP mode, UINT flags, D3D11_MAPPED_SUBRESOURCE* mapped)

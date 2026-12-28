@@ -67,6 +67,7 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
         -Wno-c++11-narrowing -Wno-address-of-temporary
         /clang:-fno-strict-aliasing /clang:-fwrapv
         /clang:-fno-lifetime-dse # pools read m_Allocated and pointers after a destructor cleared them
+        /clang:-fno-strict-bool=nonzero # any non-zero byte is true: many constructors leave flags unset
         /clang:-fno-delete-null-pointer-checks /clang:-ffp-contract=off
         /clang:-mcx16 # cmpxchg16b for the lock-free job queue, inline as in MSVC
         -Wno-unused-command-line-argument -Wno-nonportable-include-path

@@ -257,7 +257,8 @@ public:
     UINT STDMETHODCALLTYPE GetDataSize() override;
     void STDMETHODCALLTYPE GetDesc(D3D11_QUERY_DESC* desc) override { *desc = m_Desc; }
     const D3D11_QUERY_DESC m_Desc;
-    uint32_t m_Slot = UINT32_MAX; uint64_t m_Value = 0; bool m_Active = false;
+    std::vector<uint32_t> m_Slots; // one, or for an occlusion query one per command buffer it spans
+    uint64_t m_Value = 0; bool m_Active = false;
 private:
     ~C_LayerQuery() override;
 };
@@ -381,6 +382,12 @@ private:
     bool BindStage(VkPipelineLayout layout, UINT index, const S_Shader& shader);
 
     bool Commands(); // starts a frame when none is recording; ends any render pass
+    bool Submit();
+    bool StartFrame(); // when none is recording
+    void OpenQuery(C_LayerQuery& query);
+    void CloseQuery(C_LayerQuery& query);
+    friend class C_LayerQuery;
+    std::vector<C_LayerQuery*> m_ActiveQueries; // Vulkan wants them closed before a submit; they go on in the next frame
     C_Recorder& m_Recorder;
     C_LayerDevice* const m_Owner;
     C_PrivateData m_Private;

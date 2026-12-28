@@ -1253,8 +1253,17 @@ Open: a pipeline met for the first time still builds during the draw (53 ms the 
 ## 2026-12-28 - session Claude vulkan-rt - T316 pickups missing for a whole race
 Reported by the user on Amboy: pickup and projectile models missing, only their glow and reflections drawn.
 Cause: C_AnimatedModelInstance never initialised m_InSceneGraph. Clang compiles the reset in Destroy()/RemoveFromSceneGraph() as "== 1" and the test in InsertIntoSceneGraph() as "== 0", so any other leftover byte skips both: the model gets no cull node, every position update is rejected and it is never drawn. Not a Vulkan fault. The missing initialiser is in the base source; the failure was only seen in the Clang build. Found in branch vulkan-rt / Belongs to Blur1PC (not reproduced on that phase's own executable, and not yet fixed there).
-Did (uncommitted): both constructors set it to false. StickerManager::CheckHighSpeed returns when no car is under the player's control (index 255, met with BLUR2PC_AUTODRIVE).
+Did: both constructors set it to false. StickerManager::CheckHighSpeed returns when no car is under the player's control (index 255, met with BLUR2PC_AUTODRIVE).
 Verified: Amboy, tier 1 event 2. Before: 22 of 53 pickups missing in a recorded race. Byte forced to 254: 53 of 53. Initialised: 0 of 53 in three races. After removing the logging: one more race, exit 0. Picture (forced byte left, fix right): _work/run_dev/pickups_fix.jpg. clang-speed, clang-master and MSVC Release build; draw reference 35 scenes, resource reference 162, 0 validation errors.
 Not verified: a missile or mine on screen; they use the same effect class (C_AnimatedMeshSpecialFX).
 Open: clang-tidy lists about 2780 constructors that leave some field unset. Most may be filled in later by loaders; not reviewed.
 Next: split screen, full screen, HDR display, online and the player build on Vulkan.
+
+## 2026-12-28 - session Claude vulkan-rt - T316 freeze while loading a race, split screen, full screen, player build
+Found: one run stopped for good as the race began to load. A Flush inside an occlusion query left the query open in the submitted command buffer, so GetData returned S_FALSE for ever and C_OcclusionQuery::Visible() waited on it. Belongs to vulkan-rt.
+Did: the context closes active occlusion queries before every submit and reopens them in the next frame; GetData adds the parts. -fno-strict-bool=nonzero for Clang, so any non-zero flag byte is true everywhere (see the previous entry).
+Verified: new draw reference case (samples across a flush, a query released while open) failed before and equals D3D11 now; 35 scenes and 3 counters with and without the recording thread, resource reference 162, 0 validation errors. clang-speed, clang-master and MSVC build. On Vulkan with validation, no messages: split screen race (before the query fix), full screen/window/1600x900/2560x1440 switches in a race, player build race.
+Timing (another program was using 66-97% of the GPU before and after, so only a rough guide): split screen race Vulkan 219-231 fps, D3D11 173-196. Parked race with the new option 12.5-13.2 M render thread cycles a frame, without it 15.2-17.1.
+Pictures: _work/run_dev/split.jpg, full_screen.jpg, master_race2.jpg.
+Not run on Vulkan: HDR display, online. Beam, tracer and rain effects not looked at on screen.
+Next: T317, the ray tracing scene.

@@ -500,7 +500,7 @@ bool C_LayerContext::PrepareDraw()
 {
     C_Core& core = m_Owner->Core();
     if (!m_VertexShader || m_Viewports.empty() || m_Topology == D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED) return false;
-    if (!core.Commands() && !core.BeginFrame()) return false;
+    if (!StartFrame()) return false;
     const S_Shader& vertex = *static_cast<C_LayerVertexShader*>(m_VertexShader.Get())->m_Shader;
     const S_Shader* pixel = m_PixelShader ? static_cast<C_LayerPixelShader*>(m_PixelShader.Get())->m_Shader : nullptr;
 
@@ -646,8 +646,29 @@ void C_LayerDevice::ReturnQuery(bool timestamp, uint32_t slot)
     if (slot == UINT32_MAX) return;
     m_Core.Release([=] { std::lock_guard<std::mutex> lock(m_QueryLock); m_FreeQueries[timestamp].push_back(slot); });
 }
-C_LayerQuery::~C_LayerQuery() { m_Owner->ReturnQuery(m_Desc.Query == D3D11_QUERY_TIMESTAMP, m_Slot); }
+C_LayerQuery::~C_LayerQuery()
+{
+    if (m_Desc.Query == D3D11_QUERY_OCCLUSION)
+    {
+        C_LayerContext& context = m_Owner->Context(); C_Lock lock(context.m_Lock);
+        if (m_Active && context.Commands()) context.CloseQuery(*this);
+        auto& active = context.m_ActiveQueries; active.erase(std::remove(active.begin(), active.end(), this), active.end());
+    }
+    for (uint32_t slot : m_Slots) m_Owner->ReturnQuery(m_Desc.Query == D3D11_QUERY_TIMESTAMP, slot);
+}
 UINT C_LayerQuery::GetDataSize() { return m_Desc.Query == D3D11_QUERY_TIMESTAMP_DISJOINT ? sizeof(D3D11_QUERY_DATA_TIMESTAMP_DISJOINT) : m_Desc.Query == D3D11_QUERY_EVENT ? sizeof(BOOL) : sizeof(UINT64); }
+
+void C_LayerContext::OpenQuery(C_LayerQuery& query)
+{
+    const uint32_t slot = m_Owner->TakeQuery(false);
+    query.m_Slots.push_back(slot);
+    if (slot != UINT32_MAX) m_Recorder.Record([pool = m_Owner->QueryPool(false), slot](VkCommandBuffer commands) { vkCmdBeginQuery(commands, pool, slot, VK_QUERY_CONTROL_PRECISE_BIT); });
+}
+void C_LayerContext::CloseQuery(C_LayerQuery& query)
+{
+    const uint32_t slot = query.m_Slots.back();
+    if (slot != UINT32_MAX) m_Recorder.Record([pool = m_Owner->QueryPool(false), slot](VkCommandBuffer commands) { vkCmdEndQuery(commands, pool, slot); });
+}
 
 void C_LayerContext::Begin(ID3D11Asynchronous* asynchronous)
 {
@@ -657,11 +678,10 @@ void C_LayerContext::Begin(ID3D11Asynchronous* asynchronous)
     if (query.m_Desc.Query != D3D11_QUERY_OCCLUSION) return;
     // The query brackets whole render passes, so passes can begin inside it.
     if (!Commands()) return;
-    m_Owner->ReturnQuery(false, query.m_Slot);
-    query.m_Slot = m_Owner->TakeQuery(false);
-    if (query.m_Slot == UINT32_MAX) return;
-    m_Recorder.Record([pool = m_Owner->QueryPool(false), slot = query.m_Slot](VkCommandBuffer commands) { vkCmdBeginQuery(commands, pool, slot, VK_QUERY_CONTROL_PRECISE_BIT); });
-    query.m_Active = true; query.m_Value = m_Owner->Core().RecordingValue();
+    if (query.m_Active) CloseQuery(query); else m_ActiveQueries.push_back(&query);
+    for (uint32_t slot : query.m_Slots) m_Owner->ReturnQuery(false, slot);
+    query.m_Slots.clear(); query.m_Active = true;
+    OpenQuery(query);
 }
 
 void C_LayerContext::End(ID3D11Asynchronous* asynchronous)
@@ -673,16 +693,15 @@ void C_LayerContext::End(ID3D11Asynchronous* asynchronous)
     if ((query.m_Desc.Query == D3D11_QUERY_OCCLUSION || !m_Owner->Core().Commands()) && !Commands()) return;
     if (query.m_Desc.Query == D3D11_QUERY_OCCLUSION)
     {
-        // A flush in between ended the command buffer the query began in.
-        if (query.m_Active && query.m_Value == m_Owner->Core().RecordingValue()) m_Recorder.Record([pool = m_Owner->QueryPool(false), slot = query.m_Slot](VkCommandBuffer commands) { vkCmdEndQuery(commands, pool, slot); });
-        else if (query.m_Active) ReportMissing("occlusion query across a flush");
+        if (query.m_Active) { CloseQuery(query); m_ActiveQueries.erase(std::find(m_ActiveQueries.begin(), m_ActiveQueries.end(), &query)); }
         query.m_Active = false;
     }
     else if (query.m_Desc.Query == D3D11_QUERY_TIMESTAMP)
     {
-        m_Owner->ReturnQuery(true, query.m_Slot);
-        query.m_Slot = m_Owner->TakeQuery(true);
-        if (query.m_Slot != UINT32_MAX) m_Recorder.Record([pool = m_Owner->QueryPool(true), slot = query.m_Slot](VkCommandBuffer commands) { vkCmdWriteTimestamp2(commands, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, pool, slot); });
+        for (uint32_t slot : query.m_Slots) m_Owner->ReturnQuery(true, slot);
+        const uint32_t slot = m_Owner->TakeQuery(true);
+        query.m_Slots.assign(1, slot);
+        if (slot != UINT32_MAX) m_Recorder.Record([pool = m_Owner->QueryPool(true), slot](VkCommandBuffer commands) { vkCmdWriteTimestamp2(commands, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, pool, slot); });
     }
     query.m_Value = m_Owner->Core().RecordingValue();
 }
@@ -702,7 +721,12 @@ HRESULT C_LayerContext::GetData(ID3D11Asynchronous* asynchronous, void* data, UI
     if (query.m_Desc.Query == D3D11_QUERY_TIMESTAMP_DISJOINT)
     { *static_cast<D3D11_QUERY_DATA_TIMESTAMP_DISJOINT*>(data) = {UINT64(1e9 / core.Limits().timestampPeriod), FALSE}; return S_OK; }
     UINT64 value = 0;
-    if (query.m_Slot != UINT32_MAX && vkGetQueryPoolResults(core.Device(), m_Owner->QueryPool(query.m_Desc.Query == D3D11_QUERY_TIMESTAMP), query.m_Slot, 1, sizeof(value), &value, 8, VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) return S_FALSE;
+    for (uint32_t slot : query.m_Slots)
+    {
+        UINT64 part = 0;
+        if (slot != UINT32_MAX && vkGetQueryPoolResults(core.Device(), m_Owner->QueryPool(query.m_Desc.Query == D3D11_QUERY_TIMESTAMP), slot, 1, sizeof(part), &part, 8, VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) return S_FALSE;
+        value += part;
+    }
     memcpy(data, &value, sizeof(value));
     return S_OK;
 }
