@@ -1857,6 +1857,7 @@ void C_GameWorld::OncePerFrameFXUpdate()
 		pEnvTexAddress = m_pSceneEnvMapGPUTexture;
 
 	FX::SetParameter(g_FxParams.vehicleEnvTex, &pEnvTexAddress);
+	m_pVehicleEnvironment = pEnvTexAddress;	// [Blur2PC][Vulkan]
 	FX::SetSamplerState(g_FxParams.vehicleEnvTex, g_FxParams.m_ClampLinear);
 	Vehicle::C_VehicleModelManager::Instance().SetCubeMapTexture(pEnvTexAddress);
 

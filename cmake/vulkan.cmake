@@ -18,17 +18,22 @@ add_custom_command(OUTPUT ${_layer_gen}/D3D11Stubs.h
 # Compute shaders of the native passes, embedded as arrays named after the file.
 function(blur_vulkan_shaders _out)
     set(_headers)
+    file(GLOB _included CONFIGURE_DEPENDS ${BLUR_TOP}/code/mercury/library/graphics/display/shaders/vulkan/*.glsl)
     foreach(_shader ${ARGN})
         get_filename_component(_name ${_shader} NAME_WE)
         add_custom_command(OUTPUT ${_layer_gen}/${_name}.h
-            COMMAND ${BLUR_VULKAN_SDK}/Bin/glslangValidator.exe --quiet --target-env vulkan1.3 --vn ${_name} -o ${_layer_gen}/${_name}.h ${_shader}
-            DEPENDS ${_shader} VERBATIM)
+            COMMAND ${BLUR_VULKAN_SDK}/Bin/glslangValidator.exe --quiet --target-env vulkan1.3 -I${BLUR_TOP}/code/mercury/library/graphics/display/shaders/vulkan --vn ${_name} -o ${_layer_gen}/${_name}.h ${_shader}
+            DEPENDS ${_shader} ${_included} VERBATIM)
         list(APPEND _headers ${_layer_gen}/${_name}.h)
     endforeach()
     set(${_out} ${_headers} PARENT_SCOPE)
 endfunction()
 blur_vulkan_shaders(_ray_shaders ${BLUR_TOP}/code/mercury/library/graphics/display/shaders/vulkan/triangle_list.comp
-    ${BLUR_TOP}/code/mercury/library/graphics/display/shaders/vulkan/ray_view.comp)
+    ${BLUR_TOP}/code/mercury/library/graphics/display/shaders/vulkan/ray_view.comp
+    ${BLUR_TOP}/code/mercury/library/graphics/display/shaders/vulkan/ray_reflect.comp
+    ${BLUR_TOP}/code/mercury/library/graphics/display/shaders/vulkan/ray_reflect_ms.comp
+    ${BLUR_TOP}/code/mercury/library/graphics/display/shaders/vulkan/ray_compose_vert.vert
+    ${BLUR_TOP}/code/mercury/library/graphics/display/shaders/vulkan/ray_compose_frag.frag)
 add_library(blur_vulkan STATIC
     ${_layer_gen}/D3D11Stubs.h ${_ray_shaders}
     ${BLUR_TOP}/code/mercury/library/graphics/display/source/device/vulkan/VulkanRayScene.cpp

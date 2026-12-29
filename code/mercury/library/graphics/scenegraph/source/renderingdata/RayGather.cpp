@@ -17,6 +17,7 @@
 #include <fx/Effect.h>
 
 #include <cfloat>
+#include <deque>
 #include <map>
 #include <unordered_map>
 #include <unordered_set>
@@ -43,9 +44,19 @@ struct S_World
 	S32		index;
 };
 
+// How a primitive looks: values its materials set, and which of the node's textures it uses (-1: none).
+struct S_Look
+{
+	Display::S_RayMaterial	values;
+	S32						albedo, material, lightmap, bump;
+};
+
 // Pieces that always move and show together: one mesh of the ray scene.
 struct S_Part
 {
+	std::vector<S_Look>						looks;		// one per piece
+	std::vector<Display::S_RayMaterial>		materials;	// the same with texture slots
+	bool	glass;
 	UINT	mesh;
 	S_World	world;
 	S32		element;	// of a model
@@ -57,6 +68,8 @@ struct S_Part
 struct S_NodeParts
 {
 	U64					signature;	// of the buffers it was built from
+	U64					textures;	// of the textures its materials were made with
+	S32					ambient, paint;	// offsets in a model's own material; -1: none
 	std::vector<S_Part>	parts;
 	bool				seen;
 };
@@ -69,8 +82,32 @@ void ReadTransform(const F32* m, const S32 count, float (&transform)[3][4])
 			transform[r][c] = count == 12 ? m[r * 4 + c] : m[c * 4 + r];
 }
 
+// The float parameters of a material that decide how it looks to a ray.
+void ReadValue(const char* name, const F32* data, const S32 count, S_Look& look)
+{
+	Display::S_RayMaterial& values = look.values;
+	if (!strcmp(name, "g_vUVOffset") && count >= 2)
+		memcpy(values.lightmapOffset, data, sizeof(values.lightmapOffset));
+	else if (!strcmp(name, "g_SHNode") && count >= 12)
+		memcpy(values.ambient, data, sizeof(values.ambient));
+	else if (!strcmp(name, "g_vMtlParameters") && count >= 2)
+		memcpy(values.reflectivity, data, sizeof(values.reflectivity));
+	else if (!strcmp(name, "g_vRenderSettings") && count >= 4)	// glass: lerp(w, z, facing) in veh_Glass
+	{
+		values.reflectivity[0] = data[2];
+		values.reflectivity[1] = data[3];
+	}
+}
+void ReadTexture(const char* name, const S32 index, S_Look& look)
+{
+	if (!strcmp(name, "g_tAlbedo") || !strcmp(name, "g_MeshTexture"))	look.albedo = index;
+	else if (!strcmp(name, "g_tMaterial") || !strcmp(name, "g_tSpecular"))	look.material = index;
+	else if (!strcmp(name, "g_tLightmap"))	look.lightmap = index;
+	else if (!strcmp(name, "g_tWorldNormal"))	look.bump = index;
+}
+
 // Follows a material as RenderingData::Target::Context::SetMaterial does.
-void FindWorld(const T_Node& node, const RenderingData::MaterialIndex material, S_World& world)
+void FindWorld(const T_Node& node, const RenderingData::MaterialIndex material, S_World& world, S_Look& look)
 {
 	const RenderingData::MaterialListData& data = node.GetConstantMaterialListData();
 	if (material.listIndex == 1 && material.index >= 0)
@@ -86,49 +123,68 @@ void FindWorld(const T_Node& node, const RenderingData::MaterialIndex material, 
 	for (S32 e = 0; e < type.GetNumElements(); ++e)
 	{
 		const RenderingData::MaterialElement& element = type.GetElement(e);
-		if (element.type == RenderingData::MATERIAL_ELEMENT_TYPE_MATERIAL_INDEX)
+		const char* name = element.name.Chars();
+		const S32 offset = type.GetOffset(e, 0);
+		switch (element.type)
 		{
+		case RenderingData::MATERIAL_ELEMENT_TYPE_MATERIAL_INDEX:
 			for (S32 i = 0; i < element.count; ++i)
-				FindWorld(node, values.GetData<RenderingData::MaterialIndex>(type.GetOffset(e, i)), world);
-		}
-		else if (element.name == "g_mWorld")
-		{
-			if (element.type == RenderingData::MATERIAL_ELEMENT_TYPE_F32)
+				FindWorld(node, values.GetData<RenderingData::MaterialIndex>(type.GetOffset(e, i)), world, look);
+			break;
+		case RenderingData::MATERIAL_ELEMENT_TYPE_TEXTURE_INDEX:
+			ReadTexture(name, values.GetData<S32>(offset), look);
+			break;
+		case RenderingData::MATERIAL_ELEMENT_TYPE_F32:
+			if (!strcmp(name, "g_mWorld"))
 			{
 				world.kind = S_World::Fixed;
-				ReadTransform((const F32*)values.GetData(type.GetOffset(e, 0)), element.count, world.transform);
+				ReadTransform((const F32*)values.GetData(offset), element.count, world.transform);
 			}
-			else if (element.type == RenderingData::MATERIAL_ELEMENT_TYPE_DATA_INDEX)
+			else
+				ReadValue(name, (const F32*)values.GetData(offset), element.count, look);
+			break;
+		case RenderingData::MATERIAL_ELEMENT_TYPE_DATA_INDEX:
+		{
+			if (element.count != 1)
+				break;
+			const RenderingData::MaterialIndex source = values.GetData<RenderingData::MaterialIndex>(offset);
+			if (source.listIndex == 0 && source.index >= 0)
 			{
-				const RenderingData::MaterialIndex source = values.GetData<RenderingData::MaterialIndex>(type.GetOffset(e, 0));
-				if (source.listIndex == 0)
+				const RenderingData::Material& shared = data.GetMaterial(source.index);
+				const S32 count = shared.GetDataSize() / sizeof(F32);
+				if (!strcmp(name, "g_mWorld"))
 				{
-					const RenderingData::Material& matrix = data.GetMaterial(source.index);
 					world.kind = S_World::Fixed;
-					ReadTransform((const F32*)matrix.GetData(), matrix.GetDataSize() / sizeof(F32), world.transform);
+					ReadTransform((const F32*)shared.GetData(), count, world.transform);
 				}
 				else
-				{
-					world.kind = S_World::Matrix;
-					world.index = source.index;
-				}
+					ReadValue(name, (const F32*)shared.GetData(), count, look);
 			}
+			else if (!strcmp(name, "g_mWorld"))
+			{
+				world.kind = S_World::Matrix;
+				world.index = source.index;
+			}
+			break;
+		}
+		default:
+			break;
 		}
 	}
 }
 
 template<class Streams>
-void FindWorldOfStreams(const T_Node& node, const Streams& streams, S_World& world)
+void FindWorldOfStreams(const T_Node& node, const Streams& streams, S_World& world, S_Look& look)
 {
 	for (S32 i = 0; i < streams.Size(); ++i)
 		if (streams[i].streamIndex != -1)
-			FindWorld(node, streams[i].material, world);
+			FindWorld(node, streams[i].material, world, look);
 }
 
 bool FindPiece(const T_Node& node, const T_Primitive& primitive, const bool opaque, Display::S_RayPiece& piece)
 {
 	const Display2::C_IndexBuffer* indices = node.GetIndexBuffer(primitive.indexBufferIndex);
-	if (!indices || !indices->m_pd3dIndexBuffer || !primitive.lods.Size() || !primitive.lods[0].nVertices)
+	if (!indices || !indices->m_pd3dIndexBuffer || !primitive.lods.Size() || !primitive.lods[0].nVertices || primitive.lods[0].nIndices < 3)
 		return false;
 	if (primitive.primitiveType != Display::E_PrimitiveType_TriangleList && primitive.primitiveType != Display::E_PrimitiveType_TriangleStrip)
 		return false;
@@ -164,6 +220,29 @@ bool FindPiece(const T_Node& node, const T_Primitive& primitive, const bool opaq
 		const RenderingData::Target::VertexBufferData& vertices = node.GetVertexBuffers(stream.vertexBuffer);
 		if (!vertices.pBuffer || !vertices.pBuffer->m_pd3dVertexBuffer)
 			return false;
+		piece.normal = piece.coordinates = piece.colour = Display::S_RayPiece::None;
+		piece.floatCoordinates = piece.colourSwapped = false;
+		for (S32 e = 0; e < declaration->GetElementCount(); ++e)
+		{
+			const Display2::C_VertexElement& element = declaration->m_Elements[e];
+			if (element.GetStream() != position->GetStream() || element.GetUsageIndex() != 0 || element.GetOffset() < position->GetOffset())
+				continue;
+			const BYTE offset = (BYTE)(element.GetOffset() - position->GetOffset());
+			const U32 type = element.GetType();
+			if (element.GetUsage() == Display2::E_VertexElementUsage_Normal && type == Display2::E_VertexElementType_U8_4N)
+				piece.normal = offset;
+			else if (element.GetUsage() == Display2::E_VertexElementUsage_TexCoord &&
+				(type == Display2::E_VertexElementType_F16_2 || type == Display2::E_VertexElementType_F16_4 || type == Display2::E_VertexElementType_F32_2))
+			{
+				piece.coordinates = offset;
+				piece.floatCoordinates = type == Display2::E_VertexElementType_F32_2;
+			}
+			else if (element.GetUsage() == Display2::E_VertexElementUsage_Colour && (type == Display2::E_VertexElementType_U8_4N || type == Display2::E_VertexElementType_Colour))
+			{
+				piece.colour = offset;
+				piece.colourSwapped = type == Display2::E_VertexElementType_Colour;
+			}
+		}
 		piece.vertices = vertices.pBuffer->m_pd3dVertexBuffer;
 		piece.vertexOffset = stream.vertexOffset + position->GetOffset();
 		piece.stride = vertices.vertexSize;
@@ -177,6 +256,27 @@ bool FindPiece(const T_Node& node, const T_Primitive& primitive, const bool opaq
 		return true;
 	}
 	return false;
+}
+
+// Which part of the shading a ray follows for an effect.
+void Classify(const T_Node& node, const T_Primitive& primitive, const bool opaque, S_Look& look)
+{
+	const char* effect = node.GetEffect(primitive.effect)->Name.Chars();
+	Display::S_RayMaterial& values = look.values;
+	values.kind = StrStrIA(effect, "veh_glass") ? Display::S_RayMaterial::Glass : StrStrIA(effect, "veh_paint") ? Display::S_RayMaterial::Paint :
+		StrStrIA(effect, "veh_") ? Display::S_RayMaterial::Vehicle : !_strnicmp(effect, "Road", 4) ? Display::S_RayMaterial::Road : Display::S_RayMaterial::World;
+	values.flags = opaque ? 0 : Display::S_RayMaterial::Cut;
+	// Common/Defines.h: vertex colours are light unless a shader blends textures with them
+	if (values.kind == Display::S_RayMaterial::World && _strnicmp(effect, "DetailColour", 12))
+		values.flags |= Display::S_RayMaterial::VertexLight;
+}
+
+U64 TextureSignature(const T_Node& node)
+{
+	U64 hash = 14695981039346656037ull;
+	for (S32 i = 0; i < node.GetNumTextures(); ++i)
+		hash = (hash ^ (U64)(size_t)node.GetTexture(i)) * 1099511628211ull;
+	return hash;
 }
 
 U64 Signature(const T_Node& node)
@@ -201,6 +301,7 @@ struct S_PartKey
 {
 	S32		kind, index, element;
 	U32		views;
+	S32		glass;
 	S32		single;	// tells apart the pieces of a level that have a range each
 	float	distanceMin, distanceMax;
 	float	transform[3][4];
@@ -214,6 +315,7 @@ public:
 	{
 		m_pScene = Display::RayScene();
 		m_ViewTypeFlag = view.GetTypeFlag();
+		m_ModelMaterials.clear();
 		Maths::Store(view.GetViewData().viewSettings3D.GetCameraPosition(), &m_Eye);
 		m_InstanceScale = view.GetViewData().instanceDrawDistanceScale;
 		m_ModelScale = view.GetViewData().modelInstanceDrawDistanceScale;
@@ -246,7 +348,7 @@ public:
 	{
 		if (!node.GetRenderListNode())
 			return;
-		for (const S_Part& part : Parts(*node.GetRenderListNode(), false).parts)
+		for (const S_Part& part : Parts(*node.GetRenderListNode(), NULL).parts)
 		{
 			// matrices animated by the level: not handled yet
 			if (!Shown(part.views) || part.world.kind >= S_World::Matrix)
@@ -283,7 +385,11 @@ public:
 			distance = sqrtf(x * x + y * y + z * z);
 			radius = cull->GetRadius();
 		}
-		for (const S_Part& part : Parts(*model.GetRenderListNode(), true).parts)
+		const S_NodeParts& node = Parts(*model.GetRenderListNode(), &model);
+		const U8* own = model.GetMaterialIndex().index >= 0 && model.GetMaterialIndex().index < data->GetNumMaterials() ? data->GetMaterial(model.GetMaterialIndex().index).GetData() : NULL;
+		const F32* ambient = own && node.ambient >= 0 ? (const F32*)(own + node.ambient) : NULL;
+		const UINT paint = own && node.paint >= 0 ? m_pScene->Texture(*(ID3D11Resource* const*)(own + node.paint), true) : 0;
+		for (const S_Part& part : node.parts)
 		{
 			if (!Shown(part.views) || !model.GetElementVisibility(part.element) ||
 				(part.ranged && !InRange(part, distance - radius, distance + radius, m_ModelScale)))
@@ -295,13 +401,13 @@ public:
 					continue;
 				const RenderingData::Material& matrix = data->GetMaterial(part.world.index);
 				ReadTransform((const F32*)matrix.GetData(), matrix.GetDataSize() / sizeof(F32), transform);
-				Place(part, transform);
+				Place(part, transform, ambient, paint);
 			}
 			else if (part.world.kind == S_World::Fixed)
-				Place(part, part.world.transform);
+				Place(part, part.world.transform, ambient, paint);
 			else if ((part.world.kind == S_World::Material && FindModelWorld(model, part.world.index, transform)) ||
 				FindModelWorld(model, model.GetMaterialIndex().index, transform))	// the whole model's: C_Context::BindModelInstance
-				Place(part, transform);
+				Place(part, transform, ambient, paint);
 		}
 	}
 
@@ -339,31 +445,91 @@ private:
 		return !node.parts.empty();
 	}
 
-	void Place(const S_Part& part, const float (&transform)[3][4])
+	// ambient and paint: what a model instance adds to its materials
+	void Place(const S_Part& part, const float (&transform)[3][4], const F32* ambient = NULL, const UINT paint = 0)
 	{
 		Display::S_RayPlacement placement;
 		placement.mesh = part.mesh;
 		memcpy(placement.transform, transform, sizeof(placement.transform));
-		placement.id = part.mesh;
+		placement.materials = part.materials.data();
+		placement.solid = !part.glass;
+		if (ambient || paint)
+		{
+			m_ModelMaterials.push_back(part.materials);
+			for (Display::S_RayMaterial& material : m_ModelMaterials.back())
+			{
+				if (ambient)
+					memcpy(material.ambient, ambient, sizeof(material.ambient));
+				material.paint = paint;
+			}
+			placement.materials = m_ModelMaterials.back().data();
+		}
 		m_Placements.push_back(placement);
 	}
 
-	const S_NodeParts& Parts(const T_Node& node, const bool model)
+	void ResolveTextures(const T_Node& node, S_NodeParts& parts)
+	{
+		const auto slot = [&](const S32 index, const bool colour) { return index >= 0 && index < node.GetNumTextures() ? m_pScene->Texture((ID3D11Resource*)node.GetTexture(index), colour) : 0; };
+		for (S_Part& part : parts.parts)
+		{
+			part.materials.clear();
+			for (const S_Look& look : part.looks)
+			{
+				Display::S_RayMaterial material = look.values;
+				material.albedo = slot(look.albedo, true);
+				material.material = slot(look.material, true);
+				material.lightmap = slot(look.lightmap, false);
+				material.bump = slot(look.bump, false);
+				part.materials.push_back(material);
+			}
+		}
+	}
+
+	// Offsets of what C_ModelInstance sets for a whole model.
+	static void FindModelValues(const C_ModelInstance& model, S_NodeParts& parts)
+	{
+		const S32 index = model.GetMaterialIndex().index;
+		if (!model.GetMaterialListTypes() || index < 0 || index >= model.GetMaterialListData()->GetNumMaterials())
+			return;
+		const RenderingData::MaterialListData* data = model.GetMaterialListData();
+		const RenderingData::MaterialType& type = model.GetMaterialListTypes()->GetMaterialType(data->GetMaterial(index).GetTypeIndex());
+		for (S32 e = 0; e < type.GetNumElements(); ++e)
+		{
+			const RenderingData::MaterialElement& element = type.GetElement(e);
+			if (element.name == "VehicleSHNode" || element.name == "g_SHNode")
+				parts.ambient = type.GetOffset(e, 0);
+			else if (element.name == "g_sPaintMaterialTexture" && element.type == RenderingData::MATERIAL_ELEMENT_TYPE_TEXTURE_PTR)
+				parts.paint = type.GetOffset(e, 0);
+		}
+	}
+
+	const S_NodeParts& Parts(const T_Node& node, const C_ModelInstance* model)
 	{
 		const U64 signature = Signature(node);
 		S_NodeParts& cached = m_Nodes[&node];
 		cached.seen = true;
+		const U64 textures = TextureSignature(node) + m_pScene->Dropped();
 		if (cached.signature == signature && (cached.parts.empty() || Alive(cached)))
+		{
+			if (cached.textures != textures)
+				ResolveTextures(node, cached);
+			cached.textures = textures;
 			return cached;
+		}
+		cached.textures = textures;
+		cached.ambient = cached.paint = -1;
+		if (model)
+			FindModelValues(*model, cached);
 		for (const S_Part& part : cached.parts)
 			m_pScene->RemoveMesh(part.mesh);
 		cached.parts.clear();
 		cached.signature = signature;
-		Build(node, model, cached);
+		Build(node, model != NULL, cached);
+		ResolveTextures(node, cached);
 		return cached;
 	}
 
-	static S_PartKey Key(const S_World& world, const U32 flags, const RenderingData::Bounds& bounds, const S32 single)
+	static S_PartKey Key(const S_World& world, const U32 flags, const RenderingData::Bounds& bounds, const S32 single, const S_Look& look)
 	{
 		S_PartKey key;
 		memset(&key, 0, sizeof(key));
@@ -371,6 +537,7 @@ private:
 		key.index = world.kind >= S_World::Matrix ? world.index : 0;
 		key.element = flags & 0xffff;
 		key.views = ~(flags >> 16);
+		key.glass = look.values.kind == Display::S_RayMaterial::Glass;
 		key.distanceMin = bounds.distanceMin;
 		key.distanceMax = bounds.distanceMax;
 		key.single = Ranged(bounds) ? single : -1;
@@ -379,6 +546,15 @@ private:
 		return key;
 	}
 	static bool Ranged(const RenderingData::Bounds& bounds) { return bounds.distanceMin > 0.f || bounds.distanceMax < FLT_MAX / 8.f; }	// the exporter's "no limit" is a quarter of FLT_MAX
+	static S_Look Plain()
+	{
+		S_Look look;
+		memset(&look, 0, sizeof(look));
+		look.albedo = look.material = look.lightmap = look.bump = -1;
+		for (int i = 0; i < 3; ++i)
+			look.values.ambient[i][3] = 1.f;	// the shaders' default node
+		return look;
+	}
 	static S_World Identity()
 	{
 		S_World world;
@@ -386,10 +562,12 @@ private:
 		world.transform[0][0] = world.transform[1][1] = world.transform[2][2] = 1.f;
 		return world;
 	}
-	static void AddPart(S_NodeParts& parts, const S_PartKey& key, const UINT mesh, const RenderingData::Bounds& bounds)
+	static void AddPart(S_NodeParts& parts, const S_PartKey& key, const UINT mesh, const std::vector<S_Look>& looks, const RenderingData::Bounds& bounds)
 	{
 		S_Part part;
 		part.mesh = mesh;
+		part.looks = looks;
+		part.glass = key.glass != 0;
 		part.world.kind = (S_World::E_Kind)key.kind;
 		part.world.index = key.index;
 		memcpy(part.world.transform, key.transform, sizeof(key.transform));
@@ -403,12 +581,13 @@ private:
 
 	void Build(const T_Node& node, const bool model, S_NodeParts& parts)
 	{
-		const RenderingData::RenderPass passes[] = { RenderingData::RENDER_PASS_OPAQUE, RenderingData::RENDER_PASS_ALPHA_TEST };
+		// of the blended passes only car glass is wanted
+		const RenderingData::RenderPass passes[] = { RenderingData::RENDER_PASS_OPAQUE, RenderingData::RENDER_PASS_ALPHA_TEST, RenderingData::RENDER_PASS_OVERLAY, RenderingData::RENDER_PASS_BACK_FRONT };
 		typedef std::vector<std::pair<S32, bool> > T_Bases;	// base primitives placed together, and whether opaque
-		struct S_Group { std::vector<Display::S_RayPiece> pieces; T_Bases bases; RenderingData::Bounds bounds; bool any = false;
+		struct S_Group { std::vector<Display::S_RayPiece> pieces; T_Bases bases; std::vector<S_Look> looks; RenderingData::Bounds bounds; bool any = false;
 			void Add(const RenderingData::Bounds& more) { if (any) bounds.SetUnion(more); else bounds = more; any = true; } };
 		std::map<S_PartKey, S_Group> primitives, instances;
-		for (S32 p = 0; p < 2; ++p)
+		for (S32 p = 0; p < 4; ++p)
 		{
 			if (passes[p] >= node.GetRenderPassInfoSize())
 				continue;
@@ -417,13 +596,18 @@ private:
 			{
 				const T_Primitive& primitive = node.GetPrimitive(i);
 				Display::S_RayPiece piece;
-				if (!FindPiece(node, primitive, p == 0, piece))
+				if (!FindPiece(node, primitive, p != 1, piece))
 					continue;
 				S_World world = Identity();
-				FindWorld(node, primitive.instanceMaterial, world);
-				FindWorld(node, primitive.baseMaterial, world);
-				FindWorldOfStreams(node, primitive.primitiveStreams, world);
-				S_Group& group = primitives[Key(world, primitive.flags, node.GetPrimitiveBounds(i), model ? -1 : i)];
+				S_Look look = Plain();
+				FindWorld(node, primitive.instanceMaterial, world, look);
+				FindWorld(node, primitive.baseMaterial, world, look);
+				FindWorldOfStreams(node, primitive.primitiveStreams, world, look);
+				Classify(node, primitive, p != 1, look);
+				if (p >= 2 && look.values.kind != Display::S_RayMaterial::Glass)
+					continue;
+				S_Group& group = primitives[Key(world, primitive.flags, node.GetPrimitiveBounds(i), model ? -1 : i, look)];
+				group.looks.push_back(look);
 				group.pieces.push_back(piece);
 				group.Add(node.GetPrimitiveBounds(i));
 			}
@@ -431,18 +615,24 @@ private:
 			{
 				const RenderingData::RenderListNode::Instance& instance = node.GetInstance(i);
 				const T_Primitive& primitive = node.GetBasePrimitive(instance.primitiveIndex);
+				Display::S_RayPiece piece;
+				if (p >= 2 || !FindPiece(node, primitive, p != 1, piece))
+					continue;
 				S_World world = Identity();
-				FindWorld(node, instance.material, world);
-				FindWorldOfStreams(node, instance.primitiveStreams, world);
-				FindWorld(node, primitive.baseMaterial, world);
-				FindWorldOfStreams(node, primitive.primitiveStreams, world);
-				S_Group& group = instances[Key(world, instance.flags, node.GetInstanceBounds(i), -1)];
+				S_Look look = Plain();
+				FindWorld(node, instance.material, world, look);
+				FindWorldOfStreams(node, instance.primitiveStreams, world, look);
+				FindWorld(node, primitive.baseMaterial, world, look);
+				FindWorldOfStreams(node, primitive.primitiveStreams, world, look);
+				Classify(node, primitive, p != 1, look);
+				S_Group& group = instances[Key(world, instance.flags, node.GetInstanceBounds(i), -1, look)];
+				group.looks.push_back(look);
 				group.bases.push_back(std::make_pair(instance.primitiveIndex, p == 0));
 				group.Add(node.GetInstanceBounds(i));
 			}
 		}
 		for (const auto& item : primitives)
-			AddPart(parts, item.first, m_pScene->AddMesh(item.second.pieces.data(), (UINT)item.second.pieces.size()), item.second.bounds);
+			AddPart(parts, item.first, m_pScene->AddMesh(item.second.pieces.data(), (UINT)item.second.pieces.size()), item.second.looks, item.second.bounds);
 
 		// the same base primitives placed elsewhere share a mesh
 		std::map<T_Bases, UINT> shared;
@@ -460,7 +650,7 @@ private:
 				}
 				found = shared.insert(std::make_pair(item.second.bases, pieces.empty() ? 0 : m_pScene->AddMesh(pieces.data(), (UINT)pieces.size()))).first;
 			}
-			AddPart(parts, item.first, found->second, item.second.bounds);
+			AddPart(parts, item.first, found->second, item.second.looks, item.second.bounds);
 		}
 	}
 
@@ -470,6 +660,7 @@ private:
 	float											m_InstanceScale, m_ModelScale;
 	std::unordered_map<const T_Node*, S_NodeParts>	m_Nodes;
 	std::vector<Display::S_RayPlacement>			m_Placements;
+	std::deque<std::vector<Display::S_RayMaterial> >	m_ModelMaterials;	// this frame's, which the placements point at
 	std::unordered_set<const C_ModelInstance*>		m_Models;
 };
 
@@ -478,7 +669,7 @@ private:
 void UpdateRayScene(const C_SceneGraph& sceneGraph, const C_View& view)
 {
 	static C_RayGatherer gatherer;
-	if (Display::RayScene() && Display::RayScene()->Viewing())	// nothing else traces rays yet
+	if (Display::RayScene() && (Display::RayScene()->Viewing() || Display::RayScene()->Reflecting()))
 		gatherer.Update(sceneGraph, view);
 }
 

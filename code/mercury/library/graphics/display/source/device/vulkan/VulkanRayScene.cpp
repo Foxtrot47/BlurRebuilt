@@ -118,6 +118,12 @@ void C_RayScene::RemoveMesh(uint32_t id)
     m_Compacting.erase(std::remove(m_Compacting.begin(), m_Compacting.end(), id), m_Compacting.end());
 }
 
+VkDeviceAddress C_RayScene::Lists(uint32_t mesh) const
+{
+    const auto found = m_Meshes.find(mesh);
+    return found == m_Meshes.end() ? 0 : found->second.lists;
+}
+
 void C_RayScene::Destroy(S_Mesh& mesh)
 {
     m_Bytes -= mesh.structure.buffer.size;
@@ -191,7 +197,7 @@ bool C_RayScene::BuildMeshes(S_Work& work, uint32_t triangleBudget)
         S_Work::S_Build build; std::vector<uint32_t> counts;
         if (!m_Core.CreateBuffer(VkDeviceSize(mesh.triangles) * 12, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
             VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR, false, mesh.list)) return false;
-        VkDeviceAddress list = Address(mesh.list);
+        VkDeviceAddress list = mesh.lists = Address(mesh.list);
         std::vector<S_ListConstants> lists;
         for (const S_RayGeometry& item : mesh.geometry)
         {

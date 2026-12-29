@@ -322,6 +322,7 @@ public:
 	const Display::C_Texture3D*					GetHeadlightTexture() const { return &m_HeadlightTexture; }
 	const Display::C_RenderTexture2D*			GetMirrorTexture(S32 view = 0) const;
 	const Display::C_RenderTexture2D*			GetReflectionTexture(S32 view = 0) const;
+	const void*									GetVehicleEnvironment() const { return m_pVehicleEnvironment; }	// [Blur2PC][Vulkan] the cube map cars reflect
 
 	void										SetDynamicDetail(const F32 cpuDetail, const F32 gpuDetail, const bool immediate);
 #if PLATFORM_PC
@@ -538,6 +539,7 @@ private:
 
 	RenderingData::Target::SharedTextureData*	m_pSceneEnvMapTexture;
 	const void*									m_pSceneEnvMapGPUTexture;
+	const void*									m_pVehicleEnvironment = NULL;	// [Blur2PC][Vulkan] what OncePerFrameFXUpdate gave the cars
 };
 
 INLINE Game::C_GameActorList* C_GameWorld::GetActorList()

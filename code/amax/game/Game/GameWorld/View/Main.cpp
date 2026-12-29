@@ -475,6 +475,8 @@ void C_MainView::SetupPrepassLightSpheres() const
 
 Debug::Int	g_MainReduceRenderMinScreenSize("Amax.Views.Main.ReduceRenderMinScreenSize", 2000);
 
+bool RayReflections(C_ViewManager* pViewManager);	// [Blur2PC][Vulkan] below
+
 void C_MainView::Schedule(const C_View& gameView)
 {
 	if(!g_MainEnable)
@@ -524,12 +526,19 @@ void C_MainView::Schedule(const C_View& gameView)
 			{
 				const void* pReflectionTexAddress = gameView.GetReflection()->GetBlurRenderTexture()->GetTexture().GetGPUTexture();
 			#if PLATFORM_PC
-				if (!gameView.GetReflection()->IsGraphicalDetailEnabled() || !g_ReflectionEnable)
+				if (!gameView.GetReflection()->IsGraphicalDetailEnabled() || !g_ReflectionEnable || RayReflections(m_pViewManager))
 					pReflectionTexAddress = m_BlackTexture.GetGPUTexture();
 			#endif
 				FX::SetParameter(g_FxParams.blurScreenReflectionTexture, &pReflectionTexAddress);
 				FX::SetSamplerState(g_FxParams.blurScreenReflectionTexture, m_ClampLinear);
 			}
+		}
+		// [Blur2PC][Vulkan] cars get their reflection from RenderWithoutAA; no texture reads as black.
+		// C_GameWorld::OncePerFrameFXUpdate puts the cube map back.
+		if(RayReflections(m_pViewManager))
+		{
+			const void* pNoTexture = NULL;
+			FX::SetParameter(g_FxParams.vehicleEnvTex, &pNoTexture);
 		}
 		if(m_pViewManager->m_pLightingPrepass)
 		{
@@ -970,10 +979,56 @@ void C_MainView::RenderWithAA(C_View& view)
 Debug::Bool	g_MainRestoreZCull("Amax.Views.Main.RestoreZCull", true);
 Debug::Int	g_MainRestoreZCullScreenSize("Amax.Views.Main.RestoreZCullScreenSize", 1000);
 
+// [Blur2PC][Vulkan] ray traced reflections of cars and roads; one view only so far
+bool RayReflections(C_ViewManager* pViewManager)
+{
+	return Display::RayScene() && Display::RayScene()->Reflecting() && pViewManager->GetNumViews() == 1;
+}
+
+namespace
+{
+template<class T> void ReadShared(const char* name, T* values, const S32 count, const S32 first = 0)
+{
+	const FX::ParameterHandle handle = FX::GetSharedParameter(name);
+	const FX::Parameter* parameter = handle != -1 ? FX::GetParameterPtr(handle) : NULL;
+	if(parameter && parameter->Data)
+		memcpy(values, (const F32*)parameter->Data + first, count * sizeof(F32));
+}
+}
+
 void C_MainView::RenderWithoutAA(C_View& gameView)
 {
 	if(!g_MainEnable)
 		return;
+
+	if(RayReflections(m_pViewManager))
+	{
+		// The window's picture was just resolved for refraction; the reflections go into the window itself.
+		Display::C_Window* window = Display::Device()->GetWindow(Framework::C_ApplicationBase::GetInstance()->GetCurrentSplitscreenView());
+		const Display::C_ViewSettings3D& settings = gameView.GetFrameworkView()->m_View.GetViewSettings3D();
+		Display::S_RayCamera camera;
+		memcpy(camera.worldToClip, &settings.GetViewProjMatrix(), sizeof(camera.worldToClip));
+		memcpy(camera.eye, &settings.GetViewPosition(), sizeof(camera.eye));
+		Display::S_RayLook look = {};
+		F32 lighting[20] = {}, luminance[4] = {};
+		ReadShared("g_LightingInfo", lighting, 20);
+		ReadShared("g_FogSettings", look.fog, 3);
+		ReadShared("g_FogSettings", &look.fog[3], 1, 4);
+		ReadShared("g_vLuminance", luminance, 4);
+		ReadShared("g_fRoadReflectionBrightness", &look.road[0], 1);
+		ReadShared("g_fRoadReflectionContrast", &look.road[1], 1);
+		ReadShared("g_fRoadSurfaceSmoothness", &look.road[2], 1);
+		for(int i = 0; i < 3; ++i)
+		{
+			look.light[i] = lighting[8 + i] * lighting[16];	// veh_*: light colour * intensity
+			look.emissive[i] = lighting[12 + i];
+		}
+		look.exposure[0] = luminance[0];
+		look.exposure[1] = luminance[1];
+		look.environment = (ID3D11Resource*)m_pViewManager->m_pGameWorld->GetVehicleEnvironment();
+		Display::RayScene()->Reflect(window->GetDepthStencilSurface()->GetGPUSurface(), const_cast<ID3D11Texture2D*>(window->GetColourTexture()->GetGPUTexture2D()),
+			window->GetColourSurface()->GetGPUSurface(), camera, look);
+	}
 
 #ifdef PLATFORM_PS3
 	// on PS3 we restore Z cull if theres a decent amount of stuff on screen in the alpha pass and we haven't already restored it

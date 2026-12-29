@@ -572,6 +572,7 @@ bool C_LayerContext::Commands()
 C_Recorder* C_LayerContext::BeginNative(std::unique_lock<C_ContextLock>& lock)
 {
     lock = std::unique_lock<C_ContextLock>(m_Lock);
+    m_Recorded.value = 0; m_Stages[0].setsDirty = m_Stages[1].setsDirty = true; // the pass may bind anything
     return Commands() ? &m_Recorder : nullptr;
 }
 

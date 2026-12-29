@@ -334,6 +334,11 @@ namespace Target
 			return m_renderDataTarget.effects[iIndex];
 		}
 
+		const void* GetTexture(const S32 iIndex) const // [Blur2PC] the ID3D11Resource; null until loaded
+		{
+			return m_renderDataTarget.textures[iIndex].pGpuData;
+		}
+
 		const Display2::C_IndexBuffer* GetIndexBuffer(const S32 iIndex) const // [Blur2PC]
 		{
 			return m_renderDataTarget.indexBuffers[iIndex];

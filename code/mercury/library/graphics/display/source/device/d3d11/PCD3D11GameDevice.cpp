@@ -814,7 +814,7 @@ bool C_PCD3D11GameDevice::Present()
         }
     }
     I_RayScene* rays = RayScene(); // [Blur2PC][Vulkan]
-    if (rays && rays->Viewing())
+    if (rays && (rays->Viewing() || rays->Reflecting()))
     {
         ID3D11Texture2D* back = nullptr;
         if (SUCCEEDED(m_pSwapChain->GetBuffer(0, IID_PPV_ARGS(&back)))) { rays->Show(back); back->Release(); }

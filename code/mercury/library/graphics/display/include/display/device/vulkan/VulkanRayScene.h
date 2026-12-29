@@ -34,6 +34,7 @@ public:
     // the budget (at least one), then the scene; instances of others are left out.
     bool Build(const std::vector<S_RayInstance>& instances, uint32_t triangleBudget = 1 << 18);
 
+    VkDeviceAddress Lists(uint32_t mesh) const; // of the mesh's triangles as 32-bit indices, geometry after geometry; 0 before it is built
     VkDeviceAddress Top() const { return m_Top.address; }
     size_t Waiting() const { return m_Waiting.size(); }
     VkDeviceSize Bytes() const { return m_Bytes; } // of all mesh structures
@@ -43,7 +44,7 @@ private:
     struct S_Mesh
     {
         std::vector<S_RayGeometry> geometry; uint32_t triangles = 0;
-        S_Buffer list; // 32-bit triangle lists of all geometries
+        S_Buffer list; VkDeviceAddress lists = 0; // 32-bit triangle lists of all geometries
         S_Structure structure; uint32_t query = UINT32_MAX; uint64_t built = 0;
     };
     struct S_Work;
