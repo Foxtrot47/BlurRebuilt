@@ -328,7 +328,17 @@ namespace Target
 		{
 			return m_renderDataTarget.vertexBuffers[iIndex];
 		}
-		
+
+		const FX::Effect* GetEffect(const S32 iIndex) const // [Blur2PC]
+		{
+			return m_renderDataTarget.effects[iIndex];
+		}
+
+		const Display2::C_IndexBuffer* GetIndexBuffer(const S32 iIndex) const // [Blur2PC]
+		{
+			return m_renderDataTarget.indexBuffers[iIndex];
+		}
+
 		const Display2::C_VertexDeclaration* GetVertexDeclaration(const S32 iIndex) const
 		{
 			return m_renderDataTarget.vertexDeclarations[iIndex];

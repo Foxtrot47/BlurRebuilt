@@ -55,6 +55,8 @@
 #include "Advertising\Advertising.h"
 
 #include <Display/Device/DeviceMarkers.h>
+#include <Display/Device/RayScene.h>
+#include <Display/Window/Window.h>
 #include "Game/GameActors/Vehicles/VehicleActor.h"
 #include <shared_actors/Utility/VisibilityDetection.h>	// [Blur2PC] low detail car shadows
 #include <Camera2/Camera.h>
@@ -951,6 +953,17 @@ void C_MainView::RenderWithAA(C_View& view)
 	{
 		DEVICE_MARKER("RenderSplitscreenWithAA.MainWithAA");
 		m_pMain->RenderGroup(E_RenderGroup_MainWithAA);
+	}
+
+	// [Blur2PC][Vulkan] check the ray tracing scene against the solid depth just drawn (BLUR_RAY_VIEW)
+	Display::I_RayScene* rays = Display::RayScene();
+	if(rays && rays->Viewing() && m_pViewManager->GetNumViews() == 1)
+	{
+		const Display::C_ViewSettings3D& settings = view.GetFrameworkView()->m_View.GetViewSettings3D();
+		Display::S_RayCamera camera;
+		memcpy(camera.worldToClip, &settings.GetViewProjMatrix(), sizeof(camera.worldToClip));
+		memcpy(camera.eye, &settings.GetViewPosition(), sizeof(camera.eye));
+		rays->View(Display::Device()->GetWindow(Framework::C_ApplicationBase::GetInstance()->GetCurrentSplitscreenView())->GetDepthStencilSurface()->GetGPUSurface(), camera);
 	}
 }
 

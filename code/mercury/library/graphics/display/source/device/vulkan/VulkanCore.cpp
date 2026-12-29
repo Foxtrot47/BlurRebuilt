@@ -520,6 +520,20 @@ bool C_Core::CreateBuffer(VkDeviceSize bytes, VkBufferUsageFlags usage, bool hos
     return true;
 }
 
+VkPipeline C_Core::CreateComputePipeline(const uint32_t* code, size_t bytes, VkPipelineLayout layout)
+{
+    VkShaderModuleCreateInfo source = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO}; source.codeSize = bytes; source.pCode = code;
+    VkShaderModule shader = VK_NULL_HANDLE; VkPipeline pipeline = VK_NULL_HANDLE;
+    VkResult result = vkCreateShaderModule(m_Device, &source, nullptr, &shader);
+    if (result != VK_SUCCESS) { Fail("vkCreateShaderModule", result); return VK_NULL_HANDLE; }
+    VkComputePipelineCreateInfo info = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO}; info.layout = layout;
+    info.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO}; info.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT; info.stage.module = shader; info.stage.pName = "main";
+    result = vkCreateComputePipelines(m_Device, m_PipelineCache, 1, &info, nullptr, &pipeline);
+    vkDestroyShaderModule(m_Device, shader, nullptr);
+    if (result != VK_SUCCESS) { Fail("vkCreateComputePipelines", result); return VK_NULL_HANDLE; }
+    return pipeline;
+}
+
 bool C_Core::CreateImage(VkExtent2D extent, VkFormat format, VkImageUsageFlags usage, S_Image& image)
 {
     VkImageCreateInfo info = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO}; info.imageType = VK_IMAGE_TYPE_2D; info.format = format;

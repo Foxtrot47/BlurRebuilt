@@ -132,6 +132,10 @@ public:
 	void									SetSubtechniqueHandle(U32 subtechniqueHandle) { m_SubtechniqueHandle = subtechniqueHandle; }
 	U32										GetSubtechniqueHandle() const { return m_SubtechniqueHandle; }
 
+	const RenderingData::Target::MaterialListData*	GetMaterialListData() const { return m_pMaterialListData; }	// [Blur2PC] matrices and parameters of this instance
+	const RenderingData::Target::MaterialList*		GetMaterialListTypes() const { return m_pMaterialListTypes; }
+	RenderingData::MaterialIndex			GetMaterialIndex() const { return m_MaterialIndex; }
+
 	// set the parent matrix pointer. this is used during rendering to calculate the PVS viewing direction
 	void									SetParentMatrixPtr(const Maths::HMat43 *pMtx);
 	const Maths::HMat43	*					GetParentMatrixPtr() const { return m_pParentMatrix; }

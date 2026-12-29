@@ -5,6 +5,7 @@
 #include <system/debug/Blur2PCAutomation.h>
 #include "Display/Render/Render.h"
 #include "Display/Utils/Screenshot.h"
+#include "Display/Device/RayScene.h"
 #include <d3d11sdklayers.h>
 #include <d3d11_4.h>
 #include <dxgi1_5.h>
@@ -17,8 +18,14 @@
 #include <DirectXPackedVector.h> // [Blur2PC] recorder colour conversion
 #include <algorithm>
 #include <cmath>
+#include <memory>
 // [Blur1PCDX11] Supplied by fx, without introducing a display header dependency.
 namespace FX { const char* NativeFX11CurrentPass(); }
+namespace Display {
+namespace { std::unique_ptr<I_RayScene> g_RayScene; }
+I_RayScene* RayScene() { return g_RayScene.get(); }
+void SetRayScene(I_RayScene* scene) { g_RayScene.reset(scene); }
+}
 namespace Display { namespace D3D11 {
 namespace
 {
@@ -294,7 +301,7 @@ bool C_PCD3D11GameDevice::CreateD3D11()
     {
         hr=CreateVulkan(m_d3dPresentParams,&m_pSwapChain,&m_pd3dDevice);
         if (FAILED(hr)) LOGERROR(g_Log,"Vulkan renderer unavailable (0x%08x); using D3D11\n",(unsigned)hr);
-        else selected=D3D_FEATURE_LEVEL_11_0;
+        else { selected=D3D_FEATURE_LEVEL_11_0; SetRayScene(Vulkan::CreateRayScene(m_pd3dDevice)); }
     }
 #endif
     if (FAILED(hr))
@@ -464,6 +471,7 @@ void C_PCD3D11GameDevice::DestroyDeviceVolatile()
 }
 void C_PCD3D11GameDevice::DestroyDevice()
 {
+    SetRayScene(nullptr); // [Blur2PC][Vulkan] it holds buffers of the device
     if (m_HDROutput) { delete m_HDROutput; m_HDROutput = nullptr; }
     ClearWindows();m_DynamicVertexBuffer.Destroy();
     for(S32 i=0;i<m_BackBuffers.Size();++i)
@@ -804,6 +812,12 @@ bool C_PCD3D11GameDevice::Present()
             }
             queue->Release();
         }
+    }
+    I_RayScene* rays = RayScene(); // [Blur2PC][Vulkan]
+    if (rays && rays->Viewing())
+    {
+        ID3D11Texture2D* back = nullptr;
+        if (SUCCEEDED(m_pSwapChain->GetBuffer(0, IID_PPV_ARGS(&back)))) { rays->Show(back); back->Release(); }
     }
     if (const char* shot = Blur2PCAutomation::TakeShotRequest())
     {

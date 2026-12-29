@@ -342,7 +342,8 @@ HRESULT C_Texture::CreateImage(C_LayerDevice* device, bool isVolume, VkExtent3D 
     info.imageType = volume ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D; info.format = format->format; info.extent = extent;
     info.mipLevels = levels; info.arrayLayers = layers; info.samples = VkSampleCountFlagBits(samples);
     info.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-    if (bind & D3D11_BIND_SHADER_RESOURCE) info.usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
+    // Ray tracing passes read depth that the engine only ever draws to.
+    if ((bind & D3D11_BIND_SHADER_RESOURCE) || (depth && device->Core().RayTracing())) info.usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
     if (bind & D3D11_BIND_RENDER_TARGET) info.usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     if (depth) info.usage |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
     if (misc & D3D11_RESOURCE_MISC_TEXTURECUBE) info.flags |= VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
@@ -566,6 +567,12 @@ bool C_LayerContext::Commands()
 {
     EndPass();
     return StartFrame();
+}
+
+C_Recorder* C_LayerContext::BeginNative(std::unique_lock<C_ContextLock>& lock)
+{
+    lock = std::unique_lock<C_ContextLock>(m_Lock);
+    return Commands() ? &m_Recorder : nullptr;
 }
 
 bool C_LayerContext::StartFrame()

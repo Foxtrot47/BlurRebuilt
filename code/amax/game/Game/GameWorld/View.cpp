@@ -22,6 +22,7 @@
 #include <Graphics/HDR.h>
 
 #include <Display/Device/DeviceMarkers.h>
+#include <SceneGraph/renderingdata/RayGather.h>
 #include <Camera2/stock/DebugFeed.h>
 
 namespace Game
@@ -173,6 +174,10 @@ void C_View::Schedule()
 
 void C_View::PreRenderSplitscreen()
 {
+	// [Blur2PC][Vulkan] one ray tracing scene serves every view of the frame
+	if(m_Index == 0)
+		SceneGraph::UpdateRayScene(*m_pViewManager->GetSceneGraph(), GetMainView());
+
 	// Render the prepass first
 	// (This needs to be done on the PS3 so that when we render out the lights on the SPUs,
 	// the RSX is busy rendering other things before the sync and the main scene)

@@ -86,14 +86,8 @@ bool C_RayScene::Initialise()
     const VkPushConstantRange constants = {VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(S_ListConstants)};
     VkPipelineLayoutCreateInfo layout = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO}; layout.pushConstantRangeCount = 1; layout.pPushConstantRanges = &constants;
     if (vkCreatePipelineLayout(device, &layout, nullptr, &m_Layout) != VK_SUCCESS) return false;
-    VkShaderModuleCreateInfo code = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO}; code.codeSize = sizeof(triangle_list); code.pCode = triangle_list;
-    VkShaderModule shader = VK_NULL_HANDLE;
-    if (vkCreateShaderModule(device, &code, nullptr, &shader) != VK_SUCCESS) return false;
-    VkComputePipelineCreateInfo pipeline = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO}; pipeline.layout = m_Layout;
-    pipeline.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO}; pipeline.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT; pipeline.stage.module = shader; pipeline.stage.pName = "main";
-    const VkResult result = vkCreateComputePipelines(device, m_Core.PipelineCache(), 1, &pipeline, nullptr, &m_ToLists);
-    vkDestroyShaderModule(device, shader, nullptr);
-    return result == VK_SUCCESS;
+    m_ToLists = m_Core.CreateComputePipeline(triangle_list, sizeof(triangle_list), m_Layout);
+    return m_ToLists != VK_NULL_HANDLE;
 }
 
 C_RayScene::~C_RayScene()

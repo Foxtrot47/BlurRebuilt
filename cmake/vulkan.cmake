@@ -27,10 +27,12 @@ function(blur_vulkan_shaders _out)
     endforeach()
     set(${_out} ${_headers} PARENT_SCOPE)
 endfunction()
-blur_vulkan_shaders(_ray_shaders ${BLUR_TOP}/code/mercury/library/graphics/display/shaders/vulkan/triangle_list.comp)
+blur_vulkan_shaders(_ray_shaders ${BLUR_TOP}/code/mercury/library/graphics/display/shaders/vulkan/triangle_list.comp
+    ${BLUR_TOP}/code/mercury/library/graphics/display/shaders/vulkan/ray_view.comp)
 add_library(blur_vulkan STATIC
     ${_layer_gen}/D3D11Stubs.h ${_ray_shaders}
     ${BLUR_TOP}/code/mercury/library/graphics/display/source/device/vulkan/VulkanRayScene.cpp
+    ${BLUR_TOP}/code/mercury/library/graphics/display/source/device/vulkan/VulkanRayWorld.cpp
     ${BLUR_TOP}/code/mercury/library/graphics/display/source/device/vulkan/VulkanResources.cpp
     ${BLUR_TOP}/code/mercury/library/graphics/display/source/device/vulkan/VulkanDraw.cpp
     ${BLUR_TOP}/code/mercury/library/graphics/display/source/device/vulkan/VulkanPipelines.cpp

@@ -310,6 +310,8 @@ public:
     void STDMETHODCALLTYPE Flush() override;
 
     bool Present(ID3D11Texture2D* buffer, bool vsync, bool linear);
+    // For a native pass: a recorder outside any render pass, usable while lock is held. Null when no frame can start.
+    C_Recorder* BeginNative(std::unique_lock<C_ContextLock>& lock);
 
     void STDMETHODCALLTYPE ClearState() override;
     void STDMETHODCALLTYPE IASetInputLayout(ID3D11InputLayout* layout) override;

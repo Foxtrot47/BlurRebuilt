@@ -1,0 +1,57 @@
+// One ray per pixel against the ray tracing scene, compared with the depth the game drew.
+#version 460
+#extension GL_EXT_ray_query : require
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_EXT_samplerless_texture_functions : require
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform texture2D Depth;
+layout(set = 0, binding = 1, rgba8) uniform writeonly image2D Picture;
+layout(buffer_reference, std430, buffer_reference_align = 16) buffer Counts { uint same, nearer, farther, missing, extra, empty; };
+layout(push_constant) uniform Constants { mat4 clipToWorld; vec3 eye; uint difference; uvec2 scene, counts; };
+
+vec3 World(vec2 pixel, float depth)
+{
+    const vec2 clip = pixel / vec2(imageSize(Picture)) * 2 - 1;
+    const vec4 position = clipToWorld * vec4(clip.x, -clip.y, depth, 1); // the engine's row vectors, so already transposed
+    return position.xyz / position.w;
+}
+float Trace(vec2 pixel, out vec3 direction, out uint id)
+{
+    direction = normalize(World(pixel, 0.5) - eye); id = 0;
+    rayQueryEXT query;
+    rayQueryInitializeEXT(query, accelerationStructureEXT(scene), gl_RayFlagsOpaqueEXT, 0xff, eye, 0.01, direction, 1e5);
+    while (rayQueryProceedEXT(query)) {}
+    if (rayQueryGetIntersectionTypeEXT(query, true) != gl_RayQueryCommittedIntersectionTriangleEXT) return -1;
+    id = rayQueryGetIntersectionInstanceCustomIndexEXT(query, true) * 16 + rayQueryGetIntersectionGeometryIndexEXT(query, true);
+    return rayQueryGetIntersectionTEXT(query, true);
+}
+
+void main()
+{
+    const ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(pixel, imageSize(Picture)))) return;
+    const vec2 centre = vec2(pixel) + 0.5;
+    vec3 direction, right, down; uint id, other;
+    const float hit = Trace(centre, direction, id), depth = texelFetch(Depth, pixel, 0).r;
+    const bool drawn = depth > 0 && depth < 1;
+    vec3 colour = vec3(0);
+    if (difference != 0)
+    {
+        const float distance = drawn ? length(World(centre, depth) - eye) : -1, margin = 0.02 + distance * 0.005;
+        if (!drawn && hit < 0) { atomicAdd(Counts(counts).empty, 1); colour = vec3(0.1); }
+        else if (!drawn) { atomicAdd(Counts(counts).extra, 1); colour = vec3(0, 0, 1); }
+        else if (hit < 0) { atomicAdd(Counts(counts).missing, 1); colour = vec3(1, 0, 0); }
+        else if (hit < distance - margin) { atomicAdd(Counts(counts).nearer, 1); colour = vec3(0, 1, 1); }
+        else if (hit > distance + margin) { atomicAdd(Counts(counts).farther, 1); colour = vec3(1, 1, 0); }
+        else { atomicAdd(Counts(counts).same, 1); colour = vec3(0, 0.35, 0); }
+    }
+    else if (hit >= 0)
+    {
+        const float x = Trace(centre + vec2(1, 0), right, other), y = Trace(centre + vec2(0, 1), down, other);
+        const vec3 normal = normalize(cross(right * x - direction * hit, down * y - direction * hit));
+        id = (id ^ (id >> 16)) * 0x45d9f3bu; id ^= id >> 16;
+        colour = (0.4 + 0.6 * vec3(id & 255, (id >> 8) & 255, (id >> 16) & 255) / 255) * (0.25 + 0.75 * abs(dot(normal, direction)));
+    }
+    imageStore(Picture, pixel, vec4(colour, 1));
+}

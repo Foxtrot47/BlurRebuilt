@@ -79,6 +79,7 @@ public:
     VkDescriptorSet AllocateSet(VkDescriptorSetLayout layout); // recorder thread
 
     bool CreateBuffer(VkDeviceSize bytes, VkBufferUsageFlags usage, bool hostVisible, S_Buffer& buffer);
+    VkPipeline CreateComputePipeline(const uint32_t* code, size_t bytes, VkPipelineLayout layout); // null on failure
     bool CreateImage(VkExtent2D extent, VkFormat format, VkImageUsageFlags usage, S_Image& image);
     void Destroy(S_Buffer& buffer); // deferred until no frame in flight can use it
     void Destroy(S_Image& image);

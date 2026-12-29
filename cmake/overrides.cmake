@@ -28,6 +28,9 @@ target_compile_definitions(JpegHelper PRIVATE XMD_H)
 # per-target addition, so it belongs here.
 target_sources(Amax PRIVATE ${BLUR_TOP}/code/vendor/crash-handler/crash_handler.cpp)
 
+# [Blur2PC][Vulkan] Hands the scene to the ray tracing scene; idle on D3D11.
+target_sources(scenegraph PRIVATE ${BLUR_TOP}/code/mercury/library/graphics/scenegraph/source/renderingdata/RayGather.cpp)
+
 # [Blur2PC] Declare physical-pixel window coordinates for scaled displays.
 target_sources(Amax PRIVATE ${BLUR_TOP}/code/mercury/library/gamesys/framework/source/application/BlurDpi.manifest)
 
