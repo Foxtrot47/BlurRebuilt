@@ -17,6 +17,7 @@
 
 #include <game/game.h>
 #include "Game/GameActors/VehicleLogic/VehicleLogicActor.h"
+#include <GameLogic/FreedomMod/FreedomMod.h>
 
 extern Util::C_Random gUiRand;
 
@@ -214,6 +215,8 @@ void UIDamage::Render()
 		sHealthIncrement = 100;
 
 	m_sMaxSegments = (S32)(pLogicActor->GetRLC()->GetRLSystem()->mDamageSystem->mParameters->mVehicleHealthGroups[ pVehicleAM->vehicleHealthGroup ].mBaseHealth / sHealthIncrement);
+
+	m_sMaxSegments += Game::C_FreedomMod::ExtraHealthBars();	// [Blur2PC]
 
 	if ( levelState.mCars[ sVehicleIndex ].mHealthOverride != 0 )
 		m_sMaxSegments = ( levelState.mCars[ sVehicleIndex ].mHealthOverride / sHealthIncrement );

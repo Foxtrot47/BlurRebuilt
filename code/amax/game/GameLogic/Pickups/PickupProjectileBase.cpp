@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include <Game/Game.h>	// [Blur2PC]
+#include <GameLogic/FreedomMod/FreedomMod.h>
 
 #include <GameLogic/Pickups/PickupProjectileBase.h>
 #include <GameLogic\Pickups\PickupMineBase.h>
@@ -171,6 +172,8 @@ namespace Game
 
 	void C_PickupProjectile::PreUpdateOne()
 	{
+		if(mPickupType == E_PICKUP_TYPE_SHUNT && C_FreedomMod::Active())	// [Blur2PC] C_FreedomMod::Fly moves it
+			return;
 		if(!mpRaceLogicLayer || !mpRLC || !mActivated)
 			return;
 
@@ -189,6 +192,8 @@ namespace Game
 
 	void C_PickupProjectile::PreUpdateTwo()
 	{
+		if(mPickupType == E_PICKUP_TYPE_SHUNT && C_FreedomMod::Active())	// [Blur2PC]
+			return;
 		if(!mpRaceLogicLayer || !mpRLC || !mActivated)
 			return;
 

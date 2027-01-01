@@ -45,6 +45,7 @@
 #include <GameLogic/Layers/RaceBookLayer.h>
 
 #include <GameLogic/ActorStudioActors/ActorUtils.h>
+#include <GameLogic/FreedomMod/FreedomMod.h>
 
 #ifndef CFG_GOLD
 #include <GameLogic/Replays/ReplayDirector.h>
@@ -1335,6 +1336,11 @@ bool C_VehicleComponent_Pickups::StartPerk(E_PICKUP_TYPE p_PickupType, bool forc
 {
 	PERF_EVENT("C_VehicleComponent.Pickups.StartPerk");
 
+	// [Blur2PC] a missile without a lock stays
+	const bool freedomBackwards = Game::C_FreedomMod::Backwards(mVehicleIndex, p_PickupType, forceBackwardFire, forceForwardFire);
+	if(!Game::C_FreedomMod::Instance().CanFire(mVehicleIndex, p_PickupType, freedomBackwards))
+		return false;
+
 	VehiclePickupInfo& info=((Game::Actors::C_VehicleLogicActor*)GetActor())->mPickupInfo;
 	Game::Actors::C_VehicleLogicActor* pActor = (Game::Actors::C_VehicleLogicActor*)GetActor();
 
@@ -1392,6 +1398,8 @@ bool C_VehicleComponent_Pickups::StartPerk(E_PICKUP_TYPE p_PickupType, bool forc
 	else
 		pickupInfo.mGroupPickupId = 0;
 
+	// [Blur2PC] the railgun and the minigun are not pickups
+	if(!Game::C_FreedomMod::Instance().Fire(mVehicleIndex, p_PickupType, freedomBackwards))
 	switch(p_PickupType)
 	{
 		case E_PICKUP_TYPE_REPAIR:
@@ -1680,6 +1688,9 @@ bool C_VehicleComponent_Pickups::RegisterHitByPickup( E_PICKUP_TYPE pickupType, 
 	}
 	else
 	{
+		if(Game::C_FreedomMod::Instance().React(mVehicleIndex, firingIdx, pickupType, hitType, pickupId, noPhysical))	// [Blur2PC]
+			createHitByMsg = true;
+		else
 		switch(pickupType)
 		{
 		case E_PICKUP_TYPE_SHUNT:
@@ -2854,7 +2865,7 @@ int C_VehicleComponent_Pickups::GetNumShotsAwarded(E_PICKUP_TYPE type)
 {
 	int numShots = 1;
 
-	if(type == E_PICKUP_TYPE_BLINDFIRE)
+	if(type == E_PICKUP_TYPE_BLINDFIRE && !Game::C_FreedomMod::Active())	// [Blur2PC] the minigun is used up at once
 	{
 		numShots = 3;
 

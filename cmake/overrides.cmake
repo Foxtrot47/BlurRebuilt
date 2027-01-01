@@ -28,6 +28,9 @@ target_compile_definitions(JpegHelper PRIVATE XMD_H)
 # per-target addition, so it belongs here.
 target_sources(Amax PRIVATE ${BLUR_TOP}/code/vendor/crash-handler/crash_handler.cpp)
 
+# [Blur2PC] Freedom Mod: weapons instead of the original power-ups (see FreedomMod.h).
+target_sources(Amax PRIVATE ${BLUR_TOP}/code/amax/game/GameLogic/FreedomMod/FreedomMod.cpp ${BLUR_TOP}/code/amax/game/GameLogic/FreedomMod/FreedomModRender.cpp ${BLUR_TOP}/code/amax/game/GameLogic/FreedomMod/FreedomModSound.cpp ${BLUR_TOP}/code/amax/game/GameLogic/FreedomMod/FreedomModMissile.cpp)
+
 # [Blur2PC][Vulkan] Hands the scene to the ray tracing scene; idle on D3D11.
 target_sources(scenegraph PRIVATE ${BLUR_TOP}/code/mercury/library/graphics/scenegraph/source/renderingdata/RayGather.cpp)
 

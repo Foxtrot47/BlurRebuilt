@@ -83,6 +83,10 @@ public:
 	virtual E_PICKUP_TYPE							HandleDropDecoyOnTrack(SpawnInformation& information);
 	void											GetSpawnInformation(SpawnInformation& information);
 	bool											GetPickupsDisabled() const {return (mDisablePickups > 0.0f);}
+	void											Blur2PCJam(float seconds) { mDisablePickups = Maths::Max(mDisablePickups, seconds); DisableActiveNitrous(false); }	// [Blur2PC] EMP
+#ifndef CFG_GOLD
+	void											Blur2PCFire(E_PICKUP_TYPE type, bool backwards, bool forwards) { ActivatePerk(type, -1, backwards, forwards, false); }	// [Blur2PC] for checks
+#endif
 
 protected:
 	virtual bool									CreateImpl();

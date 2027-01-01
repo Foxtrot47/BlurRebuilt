@@ -7,6 +7,8 @@
 #include "../SystemHeaders.h"
 
 #include <mmsystem.h>	// [Blur2PC] T255: timeBeginPeriod
+#include <atomic>
+namespace Audio { typedef void (*ExtraMix)(F32* out, U32 frames, U32 channels, U32 rate); void SetExtraMix(ExtraMix mix); }	// [Blur2PC]
 
 #ifdef AUDIO_OPTIMIZE_OFF
 #pragma optimize ("", off) // AUDIO_OPTIMIZE_OFF
@@ -643,6 +645,10 @@ static inline F32 ClampOutput(F32 f)
 	return (f < 1.f) ? ((f < -1.f) ? -1.f : f) : 1.f;
 }
 
+// [Blur2PC] Sounds the game generates itself, added to the speaker mix.
+static std::atomic<Audio::ExtraMix> g_ExtraMix(nullptr);
+void Audio::SetExtraMix(ExtraMix mix) { g_ExtraMix = mix; }
+
 void Audio::Core::Engine::RenderFrameFloat(F32* pfOut)
 {
 	F32 afMix[8 * uFrameLength];
@@ -668,6 +674,8 @@ void Audio::Core::Engine::RenderFrameFloat(F32* pfOut)
 			MixStereo(pfSurround, afMix, uChannels);
 		if (pfSurroundLFE)
 			MixSurroundLFE(pfSurroundLFE, afMix, uChannels);
+		if (const Audio::ExtraMix mix = g_ExtraMix)	// [Blur2PC]
+			mix(afMix, uFrameLength, uChannels, (U32)(S32)g_PCEngineSampleRate);
 	}
 	else
 	{

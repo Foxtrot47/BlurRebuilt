@@ -41,6 +41,7 @@
 #include <GameLogic/Structures/LevelState.h>
 #include <GameAudio/GameAudioLayer.h>
 #include <GameAudio/PickupSubsystem.h>
+#include <GameLogic/FreedomMod/FreedomMod.h>
 
 #ifndef CFG_GOLD
 #include <GameLogic/Replays/ReplayDirector.h>
@@ -107,6 +108,7 @@ namespace Game
 
 	void C_PickupsManager::Clear()
 	{
+		C_FreedomMod::Instance().Clear();	// [Blur2PC]
 		KillAllPickups();
 
 #ifndef CFG_GOLD
@@ -234,6 +236,8 @@ namespace Game
 			else
 				++it;
 		}
+
+		C_FreedomMod::Instance().Update(C_GameApp::GetInstance()->GetTimeStep());	// [Blur2PC]
 
 #ifndef CFG_GOLD
 		DebugNitrousTestBedUpdate();

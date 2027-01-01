@@ -12,6 +12,7 @@
 
 #include <Game/Game.h>
 #include <Game/GameWorld/GameWorld.h>
+#include <GameLogic/FreedomMod/FreedomMod.h>
 #include <ui/Graphics/SimpleTimer.h>
 #include <Camera2/Camera.h>
 #include <camera2/stock/DebugFeed.h>
@@ -152,7 +153,8 @@ bool UITargeting::MessageHandler( const Messaging::C_MessageBase* pMessage )
 
 			S32 sVehicleIndex = GetPlayerVehicleIndex( m_sLocalPlayerIndex );
 
-			if ( pMsg->m_sPlayerVehicleIndex == sVehicleIndex && pMsg->m_sVehicleIndex == m_sVehicleIndexOverride )
+			if ( pMsg->m_sPlayerVehicleIndex == sVehicleIndex && pMsg->m_sVehicleIndex == m_sVehicleIndexOverride
+				&& !Game::C_FreedomMod::Instance().Locking() )	// [Blur2PC] the missile has its own box
 				m_bPlayerInRangeLocked = true;
 
 		#if 0

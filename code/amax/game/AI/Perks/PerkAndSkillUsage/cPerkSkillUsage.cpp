@@ -2,6 +2,7 @@
 #include <Perks/PerkLogic/cPerkLogic.h>
 #include <perks/PerkSystem/cPerkSystem.h>
 #include <AI/AI_Amax.h>
+#include <GameLogic/FreedomMod/FreedomMod.h>
 #include <AI/AI_AmaxSetup.h>
 #include <AI/AI_Messages.h>
 #include <GameLogic/Messaging/GameLogicMessages.h>
@@ -1145,6 +1146,13 @@ namespace airacingtech
 
 	void CPerkSkillUsage::FireMine(bool backwards)
 	{
+		if (Game::C_FreedomMod::Active())	// [Blur2PC] also when it only wants a slot free
+		{
+			const int line = Game::C_FreedomMod::Instance().RailLine(m_pIData->GetState().m_index);
+			if (line == 0)
+				return;
+			backwards = line > 0;
+		}
 		if (m_pAISkillz && m_pPerkPrefs)
 		{
 			if (m_pAISkillz->m_Mine.m_Offensive <= 0.25f)
@@ -1825,6 +1833,17 @@ namespace airacingtech
 
 			}
 
+
+			// [Blur2PC] The railgun is never dropped. Everyone shoots a car that is in line; the better the
+			// driver, the sooner after picking it up.
+			if (Game::C_FreedomMod::Active())
+			{
+				const float skill = m_pAISkillz ? Maths::Clamp((float)m_pAISkillz->m_Mine.m_Offensive, 0.f, 1.f) : 0.5f;
+				const int line = m_pIGameServerTime->GetTime() > m_MineTimeStamp + 7.f - 6.f * skill ? Game::C_FreedomMod::Instance().RailLine(m_pIData->GetState().m_index) : 0;
+				dropEval = defensiveEval = -1.f;
+				offensiveEval = line != 0 ? 0.8f : -1.f;
+				offensiveBackwards = line > 0;	// FireMine's word for throwing it ahead
+			}
 
 			PerkPriorities *pPerkPri = GetPerkPriorities(E_PICKUP_TYPE_BOMB);
 			if (pPerkPri)

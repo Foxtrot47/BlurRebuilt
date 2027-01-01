@@ -48,6 +48,9 @@ namespace Game
 
 	protected:
 		int								mTargetIdx;
+	public:
+		int								Blur2PCTarget() const { return mTargetIdx; }	// [Blur2PC]
+	protected:
 		Maths::HVec3					mMovementDir;
 
 		float							mRadius;

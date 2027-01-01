@@ -1,6 +1,7 @@
 #include "stdafx.h"
 
 #include <GameLogic/Pickups/Normal/PickupShunt.h>
+#include <GameLogic/FreedomMod/FreedomMod.h>
 
 #include <GameApp.h>
 #include <Game/game.h>
@@ -285,6 +286,24 @@ namespace Game
 			KillPickupAudio();
 
 			return true;
+		}
+
+		if(C_FreedomMod::Active())	// [Blur2PC] thrown up, lit in the air, and steered there
+		{
+			int hit;
+			mPrevPos = mMatrix.AW();
+			const bool flying = C_FreedomMod::Instance().Fly(mUniqueId, mFiringIdx, mTargetIdx, frameTime, mMatrix, hit);
+			mAITrackableData.mVelocity = (mMatrix.AW() - mPrevPos) / Maths::HF32(frameTime);
+			if(mpCollisionBody)
+				mpCollisionBody->Position(mMatrix.AW());
+			if(hit != -1)
+			{
+				mHitPoint = mMatrix.AW();
+				Trigger(hit);
+			}
+			if(!flying && !mKillPickup)
+				KillPickup(-1, hit != -1 ? E_PICKUP_CAUSE_OF_DEATH_HIT_VEHICLE : E_PICKUP_CAUSE_OF_DEATH_HIT_ENVIRONMENT);
+			return false;
 		}
 
 		UpdateAbstractProjectile();

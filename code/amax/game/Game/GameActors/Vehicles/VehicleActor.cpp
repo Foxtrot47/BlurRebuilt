@@ -789,6 +789,25 @@ void C_VehicleActor::DeferredUpdate()
 	{
 		PERF_EVENT("C_VehicleActor.Update.UpdateMatrices");
 		m_pVehicleModel->GetComponentList().UpdateMatrices(m_Matrix, m_pVisDetect, false, &m_RawMatrix);		
+		if (m_Blur2PCBootAngle > 0.f && !(m_pBlur2PCBootPart && (m_pBlur2PCBootPart->m_Damage.m_Detached || m_pBlur2PCBootPart->m_Damage.m_HingeActive)))	// [Blur2PC] the lid turns about its front edge
+		{
+			const float c = cosf(m_Blur2PCBootAngle), s = sinf(m_Blur2PCBootAngle);
+			const float x = m_Blur2PCBootHinge.X(), y = m_Blur2PCBootHinge.Y(), z = m_Blur2PCBootHinge.Z();
+			Maths::HMat43 lid;
+			lid.SetIdentity();
+			lid.AY(Maths::HVec3(0.f, c, s));
+			lid.AZ(Maths::HVec3(0.f, -s, c));
+			lid.AW(Maths::HVec3(0.f, y - (y * c - z * s), z - (y * s + z * c)));
+			lid = lid * m_Matrix;
+			MathsStorage::MatrixRow44 row;
+			Maths::Store(Maths::HMat44(lid), &row);
+			for (S32 i = 0; i < m_Blur2PCBoot.Size(); ++i)
+			{
+				const S32 entry = m_Blur2PCBoot[i];
+				*m_WorldMatrices[entry] = row;
+				WorldRender::Blur2PCInterpRecordStore(m_Blur2PCWorldMatrixOwners[entry], m_WorldMatrices[entry], lid);
+			}
+		}
 	}
 
 
@@ -5735,6 +5754,14 @@ bool C_VehicleActor::Create()
 					m_WorldMatrices.PushBack((MathsStorage::MatrixRow44*)pModelInstance->GetParameter(*pElementMatrixParam));
 #if PLATFORM_PC
 					m_Blur2PCWorldMatrixOwners.PushBack(pModelInstance);	// [Blur2PC]
+					if (modelName == "m_boot" || (pNode && pNode->m_PartCode == Vehicle::E_PartCode_Boot))	// [Blur2PC]
+					{
+						const Maths::C_AxisBox box = pModelElement->GetLocalBounds();
+						m_pBlur2PCBootPart = pNode;
+						if (m_Blur2PCBoot.Size() == 0)
+							m_Blur2PCBootHinge = Maths::HVec3(0.f, box.Max().Y(), box.Max().Z());
+						m_Blur2PCBoot.PushBack(m_WorldMatrices.Size() - 1);
+					}
 #endif
 				}
 			}
@@ -7937,6 +7964,11 @@ void C_VehicleActor::AIApplyTorquesForces()
 void C_VehicleActor::SetLinearVelocityFromSpeed(float speed)
 {
 	m_pCollisionBody->GetBody().m_LinearVelocity = m_pVehiclePhysics->GetAxis().AxisZ() * speed;
+}
+
+Maths::HVec3 C_VehicleActor::Blur2PCBodyCentre() const	// [Blur2PC]
+{
+	return m_pVehicleModel->GetModelInput()->m_vCentre;
 }
 
 Maths::HVec3 C_VehicleActor::GetExtents() const

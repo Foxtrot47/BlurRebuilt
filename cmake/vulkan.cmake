@@ -1,5 +1,5 @@
 # [Blur2PC][Vulkan] The Vulkan renderer and its tests. BLUR_VULKAN links it into
-# the game, which still starts on D3D11 unless BLUR_RENDERER=vulkan is set.
+# the game, which starts on it unless BLUR_RENDERER=d3d11 is set.
 option(BLUR_VULKAN "Build the Vulkan renderer into the game" ON)
 # The SDK supplies headers only; volk loads the driver at run time.
 set(BLUR_VULKAN_SDK "$ENV{VULKAN_SDK}" CACHE PATH "Vulkan SDK (headers, DXC, SPIR-V tools)")

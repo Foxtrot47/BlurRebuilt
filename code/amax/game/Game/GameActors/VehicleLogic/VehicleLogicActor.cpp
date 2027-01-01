@@ -65,6 +65,7 @@
 
 #include <GameLogic\GameData\GameData.h>
 #include <algorithm>
+#include <GameLogic/FreedomMod/FreedomMod.h>
 
 #ifndef CFG_GOLD
 #include <GameLogic/Replays/ReplayDirector.h>
@@ -1574,7 +1575,7 @@ void C_VehicleLogicActor::CalcMaxHealth()
 				else
 				{
 					mMaxHealth = (int)pRLDamageSystem->mParameters->mVehicleHealthGroups[i].mBaseHealth;
-					mMaxHealth += pRLDamageSystem->mParameters->mHealthIncrement * levelState.mCars[mVehicleIndex].mUpgrades.NumAdditionalHealthSlots();
+					mMaxHealth += pRLDamageSystem->mParameters->mHealthIncrement * (levelState.mCars[mVehicleIndex].mUpgrades.NumAdditionalHealthSlots() + Game::C_FreedomMod::ExtraHealthBars());	// [Blur2PC] extra bar
 				}
 				break;
 			}

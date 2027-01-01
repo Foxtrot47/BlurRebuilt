@@ -39,6 +39,7 @@
 #include "GameLogic/Profile/MultiplayerProfile.h"
 
 #include <SchedulerConfig.h>
+#include <GameLogic/FreedomMod/FreedomMod.h>
 
 
 #ifdef AUDIO_OPTIMIZE_OFF
@@ -455,6 +456,8 @@ bool PickUpSubsystem::ProcessCustomMessage(const U32 u32MessageId, U32 u32Data ,
 						break;
 
 					C_VehicleLogicMsg_FiredPerkMsg* msg =  (C_VehicleLogicMsg_FiredPerkMsg*)pData;
+					if(msg->mPickupType == E_PICKUP_TYPE_SHUNT && Game::C_FreedomMod::Active())	// [Blur2PC] FreedomModSound has the launch
+						break;
 
 					//when no vheicle has directly fired the perk for bomb/shock, don't play a 'fire' sound 
 						//test if it's been fired by a vehicle, if not, we wish to delete the 'fire' object straight away
@@ -1025,6 +1028,8 @@ Debug::Bool gbPickupDebug("Audio.Subsystem.Pickups.RenderDebug", false);
 void PickUpSubsystem::CreateProjectilePickUp(void* pData)
 {
 	if(g_disablePickupProjectile)
+			return;
+	if(pData && ((C_VehicleLogicMsg_FiredPerkMsg*)pData)->mPickupType == E_PICKUP_TYPE_SHUNT && Game::C_FreedomMod::Active())	// [Blur2PC] the missile has a motor (FreedomModSound)
 			return;
 
 	if(pData && m_bRaceInProgress)

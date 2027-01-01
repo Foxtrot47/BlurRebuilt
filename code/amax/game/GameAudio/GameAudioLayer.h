@@ -131,6 +131,7 @@ namespace Game
 		static Btl::String		WbMapFilenameFunc(const Btl::String& str);
 
 		void					SetSFXVolume(S32 volume){m_profileSFXVolume = volume;}
+		S32						Blur2PCSFXVolume() const { return m_profileSFXVolume; }	// [Blur2PC] 0 to 9
 		F32						FormatBinkMovieVolume(S32 movieVol);
 
 	private:

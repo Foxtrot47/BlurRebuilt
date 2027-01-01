@@ -62,6 +62,7 @@
 #include <Camera2/Camera.h>
 #include <Camera2/stock/DebugFeed.h>
 #include <Game/AmaxCam/VehicleFeed.h>
+#include <GameLogic/FreedomMod/FreedomMod.h>
 
 DEBUG_ENUM(Render::Reduced::E_Downsample)
 	DE_OPTION(Render::Reduced::E_Downsample_None,			"None")
@@ -1030,6 +1031,25 @@ void C_MainView::RenderWithoutAA(C_View& gameView)
 			window->GetColourSurface()->GetGPUSurface(), camera, look);
 	}
 
+	// [Blur2PC] missiles, bombs and the weapons on the cars, in the light the cars get
+	const MathsStorage::Float3 freedomEye = *(const MathsStorage::Float3*)&gameView.GetFrameworkView()->m_View.GetViewSettings3D().GetViewPosition();
+	{
+		F32 lighting[20] = {}, toSun[4] = {}, luminance[4] = {};
+		ReadShared("g_LightingInfo", lighting, 20);
+		ReadShared("g_vSunDirection", toSun, 4);
+		ReadShared("g_vLuminance", luminance, 4);
+		C_FreedomMod::Light light;
+		light.eye = Maths::HVec3(freedomEye.x, freedomEye.y, freedomEye.z);
+		light.toClip = (const F32*)&gameView.GetFrameworkView()->m_View.GetViewSettings3D().GetViewProjMatrix();
+		light.toSun = Maths::HVec3(toSun[0], toSun[1], toSun[2]);
+		for(int i = 0; i < 3; ++i)
+		{
+			light.sun[i] = lighting[i] * lighting[16] * luminance[1];
+			light.sky[i] = lighting[4 + i] * lighting[17] * luminance[1];
+		}
+		C_FreedomMod::Instance().RenderSolid(light);
+	}
+
 #ifdef PLATFORM_PS3
 	// on PS3 we restore Z cull if theres a decent amount of stuff on screen in the alpha pass and we haven't already restored it
 	const SceneGraph::C_VisibleNodeList* pAlpha = m_pMain->GetVisibleNodeList(E_RenderPass_Alpha);
@@ -1111,6 +1131,7 @@ void C_MainView::RenderWithoutAA(C_View& gameView)
 			DEVICE_MARKER("RenderSplitscreenWithoutAA.MainWithoutAA");
 			m_pMain->RenderGroup(E_RenderGroup_MainWithoutAA);
 		}
+		C_FreedomMod::Instance().RenderEffects(Maths::HVec3(freedomEye.x, freedomEye.y, freedomEye.z));	// [Blur2PC] into the reduced target if there is one
 
 		if(m_ReduceRenderAlpha != Render::Reduced::E_Downsample_None)
 		{

@@ -34,6 +34,7 @@
 #include <game_resource/LevelSceneManager.h>
 
 #include <Game/GameWorld/GameWorld.h>
+#include <GameLogic/FreedomMod/FreedomMod.h>
 #include <Game/GameDef/Materials.h>
 #include <Game/GameDef/UserData.h>
 
@@ -2199,6 +2200,7 @@ void C_GameWorld::EndRenderSplitscreenWithoutAA()
 #endif
 
 	C_GameWorldPostProcess::EndRenderSplitscreenWithoutAA();
+	C_FreedomMod::Instance().RenderLock();	// [Blur2PC]
 
 #if PLATFORM_PC
 	// [Blur2PC] T232: recovered retail EndRenderSplitscreenWithoutAA, 0x00420a70 ->

@@ -635,6 +635,9 @@ public:
 	Kanzen::HollywoodVehicleParams				GetHollywoodCameraParams(S32 debugIndex = 0) const;
 
 	Maths::HVec3								GetExtents() const;
+	bool										Blur2PCHasBoot() const { return m_Blur2PCBoot.Size() > 0; }	// [Blur2PC] a lid that can open
+	void										Blur2PCSetBoot(float angle) { m_Blur2PCBootAngle = angle; }	// radians
+	Maths::HVec3								Blur2PCBodyCentre() const;	// [Blur2PC] of the box GetExtents measures, in the car's space
 //	Maths::HVec3								GetCentre() { return m_pVehicleModel->GetModelInput()->m_vCentre; }
 
 	void										SetOverideControls(RacingPhysics::CarControls& controls);
@@ -810,6 +813,10 @@ private:
 	Vehicle::C_VehicleModel*					m_pVehicleModel;					//!< Render/game model
 	Btl::Vector<MathsStorage::MatrixRow44*>		m_WorldMatrices;
 #if PLATFORM_PC
+	Btl::Vector<S32>							m_Blur2PCBoot;						//!< [Blur2PC] entries of m_WorldMatrices that are the boot lid
+	Maths::HVec3								m_Blur2PCBootHinge;					//!< [Blur2PC] middle of its front edge, in the car's space
+	Vehicle::C_Part*							m_pBlur2PCBootPart = NULL;			//!< [Blur2PC]
+	float										m_Blur2PCBootAngle = 0.f;			//!< [Blur2PC]
 	Btl::Vector<const void*>					m_Blur2PCWorldMatrixOwners;			//!< [Blur2PC] model instance per m_WorldMatrices entry (render interpolation)
 #endif
 	

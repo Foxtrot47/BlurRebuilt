@@ -16,6 +16,7 @@
 #include <GameLogic/RaceLogicCore/Database/RLDatabase.h>
 #include <GameLogic/RaceLogicCore/Core/RaceLogicCore.h>
 #include <GameLogic/InGameDialogueManager/InGameDialogueManager.h>
+#include <GameLogic/FreedomMod/FreedomMod.h>
 
 #ifndef CFG_GOLD
 #include <GameLogic/Replays/ReplayDirector.h>
@@ -2293,7 +2294,11 @@ namespace Components
 			damage = pPickup->mNormal->mBalancingData->GetDamageInflicted();
 		}
 
-		if(pHitByPerkMessage->mPickupHitType == E_PICKUP_HIT_TYPE_MINOR && (ePickupType == E_PICKUP_TYPE_SHUNT || ePickupType == E_PICKUP_TYPE_SHOCK) )
+		// [Blur2PC] the minis, decoys and mod versions keep their own damage, as do cars whose health counts bolts
+		const bool freedom = Game::C_FreedomMod::Active() && (ePickupSubType == E_PICKUP_SUB_TYPE_NORMAL || ePickupSubType == E_PICKUP_SUB_TYPE_REVERSED) && mpLevelState->mCars[mVehicleIndex].mHealthOverride <= 0;
+		if(freedom)
+			damage = Game::C_FreedomMod::Instance().Damage(ePickupType, ePickupHitType, mpRLC->GetRLSystem()->mDamageSystem->mParameters->mHealthIncrement, damage);
+		else if(pHitByPerkMessage->mPickupHitType == E_PICKUP_HIT_TYPE_MINOR && (ePickupType == E_PICKUP_TYPE_SHUNT || ePickupType == E_PICKUP_TYPE_SHOCK) )
 		{
 			damage /= 2;
 		}

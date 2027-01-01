@@ -28,6 +28,7 @@
 #include <SpecialFX/SpecialFX.h>
 
 #include <vehicle/input.h>
+#include <GameLogic/FreedomMod/FreedomMod.h>
 
 Debug::Logger &g_InGameSFXLogger( Debug::GetLogger("SpecialFX") );
 Debug::Int g_debugSFXCullCount("SpecialFXManager.CullCount", 4);
@@ -527,6 +528,9 @@ namespace Game
 	void C_InGameSpecialFXManager::CreateSpecialFX(const XtArray<RLPickupSpecialFX>& sfx, Maths::HMat43 matrix, Maths::HVec3 velocity, Maths::HVec3 planePos, Maths::C_Normal planeNormal, int firingIdx, 
 		int targetIdx, U32 id, E_InGameSpecialFX_Trigger priority, float liveTime, Maths::HVec3 scale, Maths::HVec3 offset, bool mExtraOption)
 	{
+		if(C_FreedomMod::Instance().Hides(sfx.elements))	// [Blur2PC]
+			return;
+
 		for( int i = 0; i < sfx.count; i++ )
 		{
 			switch(sfx[i].mSpecialFXLocation)
