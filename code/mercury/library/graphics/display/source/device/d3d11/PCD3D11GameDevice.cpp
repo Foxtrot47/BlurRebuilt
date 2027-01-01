@@ -254,11 +254,12 @@ void C_PCD3D11GameDevice::SetPresentParamsD3D11()
 }
 #if BLUR_VULKAN
 namespace {
-// [Blur2PC][Vulkan] BLUR_RENDERER=vulkan selects the Vulkan renderer; D3D11 is the default.
+// [Blur2PC][Vulkan] Vulkan is the renderer. D3D11 is only what is left where Vulkan does not start,
+// and for comparisons (BLUR_RENDERER=d3d11).
 bool VulkanRequested()
 {
     char renderer[16] = {};
-    return GetEnvironmentVariableA("BLUR_RENDERER", renderer, sizeof(renderer)) && !_stricmp(renderer, "vulkan");
+    return !GetEnvironmentVariableA("BLUR_RENDERER", renderer, sizeof(renderer)) || _stricmp(renderer, "d3d11");
 }
 HRESULT CreateVulkan(const DXGI_SWAP_CHAIN_DESC& desc, IDXGISwapChain** chain, ID3D11Device** device)
 {
