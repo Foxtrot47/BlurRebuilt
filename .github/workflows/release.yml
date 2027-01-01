@@ -1,8 +1,9 @@
 # [Blur2PC][x64] Builds the player release (the engine's Master configuration,
 # CMake MinSizeRel) and publishes it as a GitHub release. The zip holds what
-# package.bat produces locally: BlurRebuilt.exe, AmaxClientHost.exe, README.md
-# and the fx11 effects the game loads (effects.index, effects.samplers and the
-# .fxo files).
+# package.bat produces locally: BlurRebuilt.exe, AmaxClientHost.exe, README.md,
+# the fx11 effects the game loads (effects.index, effects.samplers and the .fxo
+# files), and the Freedom Mod assets beside the game (sounds/ and models/, stored
+# under assets/freedom-mod).
 #
 # Start it by pushing a tag (git push rebuilt v1.0), or from the Actions tab
 # with a tag name, which creates the tag on the selected commit.
@@ -171,6 +172,17 @@ jobs:
             Copy-Item $_.FullName $target
           }
           if (-not (Test-Path "$stage/fx11/effects.index")) { throw 'fx11/effects.index missing' }
+          # Freedom Mod assets: next to the exe where the game loads them.
+          foreach ($dir in 'sounds', 'models') {
+            $src = "assets/freedom-mod/$dir"
+            $files = Get-ChildItem $src -File
+            if (-not $files) { throw "$src missing or empty" }
+            New-Item -ItemType Directory -Force "$stage/$dir" | Out-Null
+            $files | ForEach-Object { Copy-Item $_.FullName "$stage/$dir/$($_.Name)" }
+          }
+          foreach ($file in 'sounds/railgun.wav', 'sounds/a10.wav', 'sounds/strike_inbound.wav', 'sounds/minigun.wav', 'sounds/missile.wav', 'sounds/explosion.wav', 'models/minigun.bin', 'models/railgun.bin', 'models/a10.bin') {
+            if (-not (Test-Path "$stage/$file")) { throw "$file missing from package" }
+          }
           $zip = "_work/BlurRebuilt-$env:TAG.zip"
           Compress-Archive "$stage/*" $zip
           "BLUR_ZIP=$zip" >> $env:GITHUB_ENV

@@ -60,7 +60,7 @@ This should now be fixed as well.
 
 ## Installation
 
-1. Copy `BlurRebuilt.exe`, `AmaxClientHost.exe` and the `fx11` folder into your Blur install folder. That's
+1. Copy `BlurRebuilt.exe`, `AmaxClientHost.exe` and the `fx11`, `sounds` and `models` folders into your Blur install folder. That's
    the one containing `Blur.exe`, usually `C:\Program Files (x86)\Activision\Blur(TM)`.
 2. Run `BlurRebuilt.exe`.
 
