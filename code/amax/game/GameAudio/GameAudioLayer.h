@@ -132,6 +132,8 @@ namespace Game
 
 		void					SetSFXVolume(S32 volume){m_profileSFXVolume = volume;}
 		S32						Blur2PCSFXVolume() const { return m_profileSFXVolume; }	// [Blur2PC] 0 to 9
+		void					Blur2PCSetRaceMusic(S32 volume) { m_Blur2PCRaceMusic = volume; }
+		S32						Blur2PCRaceMusic() const { return m_Blur2PCRaceMusic; }	// 0 to 9, 0 also when races have none
 		F32						FormatBinkMovieVolume(S32 movieVol);
 
 	private:
@@ -152,6 +154,7 @@ namespace Game
 		bool					m_bFineToCreateEntityInstances; // to fix bug where instances can be created after we receive quit level message, which causes a memory leak.
 		MT::Lock				m_AsyncLoadLock;
 
+		S32						m_Blur2PCRaceMusic = 0;	// [Blur2PC]
 		S32						m_profileSFXVolume; 
 
 		S32				       m_AudioLevelTransitionState;

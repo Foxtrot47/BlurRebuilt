@@ -236,7 +236,7 @@ void ProfileOptions::Init()
 	mDefaultAudioQuality = 0;			// [Blur2PC] T144: retail ProfileOptions::Init (0x00b9e790)
 #endif
 	mDefaultAudioSfxVolume = 7;			// Scale 0 -> 9
-	mDefaultAudioMusicType = 0;			// 0:Composed Soundtrack, 1:Licensed Soundtrack
+	mDefaultAudioMusicType = 1;			// [Blur2PC] Options, Audio, music mode. 0: no music in races, which retail starts with; 1: music
 	mDefaultAudioMusicVolume = 7;			// Scale 0 -> 9
 	mDefaultAudioVoiceVolume = 7;			// Scale 0 -> 9
 	mDefaultAudioMenuMusicVolume = 7;		// Scale 0 -> 9

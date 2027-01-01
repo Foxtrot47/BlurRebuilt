@@ -467,6 +467,7 @@ void C_FreedomMod::Sounds(const float dt)
 	FreedomModSound::Scene scene = FreedomModSound::Scene();
 	const float setting = C_GameApp::GetInstance()->GetGameAudioLayer()->Blur2PCSFXVolume() / 9.f;
 	scene.volume = setting * setting;
+	scene.music = C_GameApp::GetInstance()->GetGameAudioLayer()->Blur2PCRaceMusic() / 9.f;
 	bool players = false;
 	for (const View& view : m_Views)
 	{

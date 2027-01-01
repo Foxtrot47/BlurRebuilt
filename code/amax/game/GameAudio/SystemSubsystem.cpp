@@ -330,6 +330,7 @@ bool SystemSubsystem::ProcessCustomMessage(const U32 u32MessageId, U32 u32Data, 
 					Audio::InterfaceController::Get().SetEntityValue(m_hSystemEntity, hParamIn,profileOptions->mAudioSfxVolume);
 
 					C_GameApp::GetInstance()->GetGameAudioLayer()->SetSFXVolume(profileOptions->mAudioSfxVolume);
+					C_GameApp::GetInstance()->GetGameAudioLayer()->Blur2PCSetRaceMusic(profileOptions->mAudioMusicType ? profileOptions->mAudioMusicVolume : 0);	// [Blur2PC] the weapons are mixed by it
 
 					hParamIn = Audio::InterfaceController::Get().LookupInstanceComponent(m_hSystemEntity, "UIOptions_MenuMusicVolume");
 					Audio::InterfaceController::Get().SetEntityValue(m_hSystemEntity, hParamIn,profileOptions->mAudioMenuMusicVolume);

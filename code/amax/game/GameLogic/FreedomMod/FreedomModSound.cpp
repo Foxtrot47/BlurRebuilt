@@ -344,7 +344,10 @@ namespace
 	StrikeVoice g_StrikeVoices[Scene::Strikes + 2];
 	GunVoice g_GunVoices[Scene::Guns + 4];
 	std::vector<BlastVoice> g_BlastVoices;
-	Smooth g_Volume, g_Seek, g_Warn, g_Deny, g_Under;	// g_Under: how much the rest gives way to a voice
+	Smooth g_Volume, g_Seek, g_Warn, g_Deny, g_Under, g_Music;	// g_Under: how much the rest gives way to a voice
+	float g_Loud = 0.f;		// of the weapons, falling slowly
+	// Close to full scale the sum bends instead of being cut off.
+	float Bend(const float x) { const float a = fabsf(x); return a < 0.75f ? x : (x < 0.f ? -1.f : 1.f) * (0.75f + 0.25f * tanhf((a - 0.75f) * 4.f)); }
 	float g_DenyPhase = 0.f;
 	float g_SeekClock = 0.f, g_SeekPhase = 0.f, g_WarnClock = 0.f, g_WarnPhase = 0.f;
 
@@ -481,8 +484,26 @@ namespace
 
 			const float volume = g_Volume(g_Scene.volume, 0.05f, step);
 			const float under = 1.f - g_Under(calling ? 0.5f : 0.f, 0.12f, step);
-			out[0] = (out[0] + (left * 0.55f + seeker + alarm + no) * volume) * under + callLeft * 0.55f * volume;
-			out[1] = (out[1] + (right * 0.55f + seeker + alarm + no) * volume) * under + callRight * 0.55f * volume;
+#ifndef CFG_GOLD
+			const float before = 0.5f * (out[0] + out[1]);
+#endif
+			const float own[2] = { left * 0.55f * volume * under + callLeft * 0.55f * volume, right * 0.55f * volume * under + callRight * 0.55f * volume }, tones = (seeker + alarm + no) * volume * under;
+			// Music fills the gaps in which the weapons are heard over the cars. With music they are louder, and
+			// while they sound the rest steps back.
+			const float music = g_Music(Smooth::Min1(1.3f * g_Scene.music), 0.3f, step);
+			const float now = Maths::Max(Maths::Max(fabsf(own[0]), fabsf(own[1])), 0.7f * fabsf(tones));
+			g_Loud += (now - g_Loud) * Smooth::Min1(step / (now > g_Loud ? 0.006f : 0.4f));
+			const float give = 1.f - 0.62f * music * Smooth::Min1(g_Loud / 0.18f), lift = 1.f + 0.7f * music;
+			for (int c = 0; c < 2; ++c)
+				out[c] = Bend(out[c] * under * give + (own[c] + tones) * lift);
+#ifndef CFG_GOLD
+			static FILE* parts = getenv("BLUR_FREEDOM_PARTS") ? fopen(getenv("BLUR_FREEDOM_PARTS"), "wb") : NULL;	// for checks: the rest before and after, ours, the tones, the sum
+			if (parts)
+			{
+				const float row[5] = { before, before * under * give, 0.5f * (own[0] + own[1]) * lift, tones * lift, 0.5f * (out[0] + out[1]) };
+				fwrite(row, sizeof(row), 1, parts);
+			}
+#endif
 		}
 		for (size_t i = 0; i < g_BlastVoices.size();)
 			if (g_BlastVoices[i].age > g_BlastVoices[i].Length()) g_BlastVoices.erase(g_BlastVoices.begin() + i); else ++i;

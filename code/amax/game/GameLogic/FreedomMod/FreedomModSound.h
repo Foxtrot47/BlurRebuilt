@@ -26,6 +26,7 @@ namespace Game
 		{
 			enum { Motors = 8, Strikes = 3, Guns = 4 };
 			float	volume;			// the player's effects volume, 0 to 1
+			float	music;			// that of the music in the race, 0 without any
 			bool	seeking;		// a missile is ready and sees a target
 			float	lock;			// 0 to 1: beeps, faster and faster; 1: the steady tone
 			float	lockAge;		// seconds of steady tone
