@@ -101,6 +101,8 @@ void* C_SpecialFXManager::ms_InitParamVector[E_InitParamID_Count] =
 	0 //Default None
 };
 
+bool C_SpecialFXManager::ms_Blur2PCScreenOnly = false;	// [Blur2PC]
+
 void C_SpecialFXManager::SetInitParam( E_InitParamID initParamID, void* pInitParam )
 {
 	BIZ_ASSERT(initParamID < E_InitParamID_Count);
@@ -120,6 +122,9 @@ void I_SpecialFXInstance::CreateComponentInstances(const C_SpecialFX& specialFXR
 {
 	for (int i = 0; i < specialFXRecord.m_Components.count; i++)
 	{
+		if (C_SpecialFXManager::ms_Blur2PCScreenOnly && specialFXRecord.m_Components[i].m_Component->Blur2PCInWorld())	// [Blur2PC]
+			continue;
+
 		I_SpecialFXComponentInstance*	pComponentInstance;
 		//Create component instance
 		pComponentInstance = specialFXRecord.m_Components[i].m_Component->CreateInstance(pContextProvider, pResourceBag);

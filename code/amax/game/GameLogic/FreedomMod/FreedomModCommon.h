@@ -63,15 +63,17 @@ namespace Game
 			return f;
 		}
 		inline Frame Body(const int vehicle) { return Body(Car(vehicle), Car(vehicle)->GetMatrix()); }
-		// The railgun hangs on the car's right side: from behind, its beam crosses the view instead of pointing along it.
-		inline Frame RailMount(const Frame& body, const V3& size, const bool backwards)
+		// The guns stand on the middle of the roof, so that the driver aims along the car. `roof`: over the body's middle.
+		inline Frame GunMount(const Frame& body, const float roof, const bool backwards)
 		{
 			Frame f = body;
-			f.at = body.Point(size.x + 0.16f, 0.12f * size.y, backwards ? 0.8f : -0.8f);
+			f.at = body.Point(0.f, roof + 0.03f, backwards ? -0.25f : 0.05f);
 			if (backwards) { f.z = f.z * -1.f; f.x = f.x * -1.f; }
 			return f;
 		}
-		inline V3 RailMuzzle(const Frame& mount) { return mount.Point(0.f, 0.225f, 1.47f); }
+		inline Frame RailMount(const Frame& body, const float roof, const bool backwards) { return GunMount(body, roof, backwards); }
+		inline V3 RailMuzzle(const Frame& mount) { return mount.Point(0.f, 0.325f, 1.47f); }
+		inline V3 GunMuzzle(const Frame& mount) { return mount.Point(0.f, 0.2f, 1.08f); }
 		inline bool CanBeHit(const int vehicle)
 		{
 			Actors::C_VehicleLogicActor* actor = Logic(vehicle);

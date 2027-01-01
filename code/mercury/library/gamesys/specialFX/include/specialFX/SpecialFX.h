@@ -131,6 +131,7 @@ public:
 
 	// Enumerate required resources
 	virtual void AddToResourceBag( ResourceUtils::I_ResourceBag& pResourceBag ) const;
+	virtual bool Blur2PCInWorld() const { return false; }	// [Blur2PC] stands in the world, unlike what acts on the picture or the camera
 private:
 	virtual I_SpecialFXComponentInstance* CreateInstance(const Sys::I_ContextProvider* pContextProvider, const ResourceUtils::I_ResourceBag* pResourceBag) const { return NULL;};
 
@@ -171,6 +172,7 @@ class C_SpecialFXManager
 	static void* ms_InitParamVector[E_InitParamID_Count];
 
 public:
+	static bool ms_Blur2PCScreenOnly;	// [Blur2PC] leave out the components that stand in the world
 	static void SetInitParam(E_InitParamID initParamID, void* pInitParam);
 	static void* GetInitParam(E_InitParamID initParamID);
 

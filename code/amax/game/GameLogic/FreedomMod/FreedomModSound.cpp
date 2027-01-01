@@ -88,7 +88,7 @@ namespace
 			r = (samples[2 * i + 1] * (1.f - t) + samples[2 * i + 3] * t) * scale;
 		}
 	};
-	Recording g_Rail;			// read before the mix is connected, then never changed
+	Recording g_Rail, g_Plane, g_Inbound, g_Gun, g_Motor, g_Blast;	// read before the mix is connected, then never changed
 
 	struct Blast { Shot shot; float left, right, cut; };
 	std::mutex g_Lock;			// guards the three below
@@ -131,6 +131,28 @@ namespace
 		{
 			const float gainLeft = left(wanted ? heard.left : 0.f, 0.03f, step), gainRight = right(wanted ? heard.right : 0.f, 0.03f, step);
 			const float bend = pitch(heard.pitch, 0.05f, step), air = cut(heard.cut, 0.05f, step);
+			if (!g_Motor.samples.empty())
+			{
+				// the recording once to 2 s, then its steady part over and over, each time blended into the next
+				const float from = 0.6f, to = 2.f, blend = 0.25f;
+				float a = 0.f, b = 0.f, c = 0.f, d = 0.f;
+				g_Motor.At(age, a, b);
+				if (age > to - blend)
+				{
+					const float in = (age - (to - blend)) / blend;
+					g_Motor.At(age - (to - from), c, d);
+					a = a * sqrtf(1.f - in) + c * sqrtf(in);
+					b = b * sqrtf(1.f - in) + d * sqrtf(in);
+				}
+				l += 1.9f * airLeft(a, air, step) * gainLeft;
+				r += 1.9f * air2(b, air, step) * gainRight;
+				age += step * bend;
+				if (age >= to)
+					age -= to - from;
+				if (!wanted && gainLeft + gainRight < 0.0005f)
+					alive = false;
+				return;
+			}
 			const float n = White();
 			// ignition: a kick that opens the motor's roar from dark to bright
 			const float kick = expf(-age / 0.16f), open = 1.f - 0.75f * expf(-age / 0.07f);
@@ -153,14 +175,97 @@ namespace
 				alive = false;
 		}
 	};
+	struct StrikeVoice
+	{
+		Strike heard;
+		bool alive, wanted;
+		float age, phase, whine;
+		Smooth left, right, cut;
+		LowPass a, b, c, d, airLeft, airRight;
+		StrikeVoice() : heard(), alive(false), wanted(false), age(0), phase(0), whine(0) {}
+		void Add(float& l, float& r, const float step)
+		{
+			const float gainLeft = left(wanted ? heard.left : 0.f, 0.06f, step), gainRight = right(wanted ? heard.right : 0.f, 0.06f, step), air = cut(heard.cut, 0.1f, step);
+			float x = 0.f, y = 0.f;
+			if (!g_Plane.samples.empty())
+			{
+				g_Plane.At(age, x, y);
+				x *= 1.9f; y *= 1.9f;
+			}
+			else
+			{
+				// the engines, rounds that land, the gun's roar after them, and the whine as it passes
+				const float n = White(), lands = age - C_FreedomMod::StrikeLands(), gun = lands - 1.15f, over = expf(-(age - 6.5f) * (age - 6.5f) / 1.6f);
+				float s = a(n, 300.f + 1500.f * over, step) * (0.5f * Smooth::Min1(age * 0.3f) + 3.f * over) * Smooth::Min1(Maths::Max(0.f, 9.f - age));
+				phase += 65.f * step; phase -= floorf(phase);
+				if (lands > 0.f && lands < C_FreedomMod::StrikeSweep())
+					s += 1.3f * (b(n, 3200.f, step) * 1.6f + c(n, 150.f, step) * 5.f) * expf(-phase * 3.f);
+				if (gun > 0.f && gun < 1.5f)
+					s += 1.1f * tanhf(3.f * (sinf(Tau * phase) + 0.6f * sinf(2.f * Tau * phase) + d(n, 900.f, step) * 2.5f)) * Smooth::Min1(gun * 30.f) * Smooth::Min1((1.5f - gun) * 5.f);
+				whine += (2300.f - 1100.f * Smooth::Min1(Maths::Max(0.f, (age - 5.8f) * 0.6f))) * step; whine -= floorf(whine);
+				s += 0.12f * over * sinf(Tau * whine);
+				x = y = tanhf(s);
+			}
+			l += airLeft(x, air, step) * gainLeft;
+			r += airRight(y, air, step) * gainRight;
+			age += step;
+			if (!wanted && gainLeft + gainRight < 0.0005f)
+				alive = false;
+		}
+	};
+	struct GunVoice
+	{
+		Burst heard;
+		bool alive, wanted;
+		float age, end;		// where in the recording; seconds since it stopped firing, or less than 0
+		Smooth left, right, cut;
+		LowPass airLeft, airRight;
+		GunVoice() : heard(), alive(false), wanted(false), age(0.1f), end(-1.f) {}
+		void Add(float& l, float& r, const float step)
+		{
+			const float gainLeft = left(heard.left, 0.05f, step), gainRight = right(heard.right, 0.05f, step), air = cut(heard.cut, 0.05f, step);
+			const float runs = g_Gun.Length() - 1.55f, over = end < 0.f ? 0.f : Smooth::Min1(end / 0.05f);
+			float x = 0.f, y = 0.f, a = 0.f, b = 0.f;
+			g_Gun.At(age, x, y);
+			if (end >= 0.f)
+				g_Gun.At(runs + end, a, b);
+			l += 1.1f * airLeft(x * (1.f - over) + a * over, air, step) * gainLeft;
+			r += 1.1f * airRight(y * (1.f - over) + b * over, air, step) * gainRight;
+			age += step;
+			if (age > runs + 0.1f)		// more rounds than the recording has
+				age -= runs - 0.9f;
+			if (!wanted || end >= 0.f)
+				end = Maths::Max(end, 0.f) + step;
+			if (end > 1.55f)
+				alive = false;
+		}
+	};
 	struct BlastVoice
 	{
 		Blast blast;
 		float age, phase, second;
 		LowPass a, b, tail, air;
-		float Length() const { return blast.shot == Shot_RailFire && !g_Rail.samples.empty() ? g_Rail.Length() - g_Rail.shot : 2.6f; }
+		float Length() const { return blast.shot == Shot_Inbound ? g_Inbound.Length() : blast.shot == Shot_Hit && !g_Blast.samples.empty() ? g_Blast.Length() : blast.shot == Shot_RailFire && !g_Rail.samples.empty() ? g_Rail.Length() - g_Rail.shot : 2.6f; }
 		void Add(float& l, float& r, const float step)
 		{
+			if (blast.shot == Shot_Inbound)		// on the radio: the same wherever the car is
+			{
+				float a = 0.f, b = 0.f;
+				g_Inbound.At(age, a, b);
+				l += 2.2f * a * blast.left;
+				r += 2.2f * b * blast.right;
+				age += step;
+				return;
+			}
+			if (blast.shot == Shot_Hit && !g_Blast.samples.empty())
+			{
+				float a = 0.f, b = 0.f;
+				g_Blast.At(age, a, b);
+				l += 2.f * air(a, blast.cut, step) * blast.left;
+				r += 2.f * tail(b, blast.cut, step) * blast.right;
+				age += step;
+				return;
+			}
 			if (!g_Rail.samples.empty() && (blast.shot == Shot_RailCharge || blast.shot == Shot_RailFire))
 			{
 				float a = 0.f, b = 0.f;
@@ -173,7 +278,7 @@ namespace
 				age += step;
 				return;
 			}
-			if (blast.shot != Shot_Boom)
+			if (blast.shot != Shot_Boom && blast.shot != Shot_Hit)
 			{
 				float s = 0.f;
 				if (blast.shot == Shot_Gas)
@@ -219,8 +324,16 @@ namespace
 			float s = b(a(n, hz, step), hz * 1.5f, step) * 3.f * expf(-age / 0.32f) + tail(n, 130.f, step) * 5.f * expf(-age / 0.7f) + 0.9f * sinf(Tau * phase) * expf(-age / 0.28f);
 			s = tanhf(s * 1.6f) * Smooth::Min1((2.6f - age) * 4.f);
 			s = air(s, blast.cut, step);
-			l += s * blast.left;
-			r += s * blast.right;
+			float hitLeft = 0.f, hitRight = 0.f;
+			if (blast.shot == Shot_Hit && !g_Plane.samples.empty() && age < 1.1f)	// until the gun is heard in it
+			{
+				g_Plane.At(C_FreedomMod::StrikeLands() - 0.02f + age, hitLeft, hitRight);
+				const float fade = 1.9f * Smooth::Min1((1.1f - age) * 3.f);
+				hitLeft *= fade; hitRight *= fade;
+				s *= 0.8f;
+			}
+			l += (s + hitLeft) * blast.left;
+			r += (s + hitRight) * blast.right;
 			age += step;
 		}
 	};
@@ -228,8 +341,10 @@ namespace
 	Scene g_Scene;
 	float g_Quiet = 1.f;	// seconds since the last description
 	MotorVoice g_Motors[Scene::Motors + 4];
+	StrikeVoice g_StrikeVoices[Scene::Strikes + 2];
+	GunVoice g_GunVoices[Scene::Guns + 4];
 	std::vector<BlastVoice> g_BlastVoices;
-	Smooth g_Volume, g_Seek, g_Warn, g_Deny;
+	Smooth g_Volume, g_Seek, g_Warn, g_Deny, g_Under;	// g_Under: how much the rest gives way to a voice
 	float g_DenyPhase = 0.f;
 	float g_SeekClock = 0.f, g_SeekPhase = 0.f, g_WarnClock = 0.f, g_WarnPhase = 0.f;
 
@@ -253,6 +368,38 @@ namespace
 				if (!voice)
 					for (MotorVoice& v : g_Motors) if (!v.alive) { v = MotorVoice(); v.alive = true; v.cut.at = g_Scene.motor[i].cut; v.pitch.at = g_Scene.motor[i].pitch; voice = &v; break; }
 				if (voice) { voice->heard = g_Scene.motor[i]; voice->wanted = true; }
+			}
+		}
+		if (g_Quiet == 0.f)
+		{
+			for (StrikeVoice& voice : g_StrikeVoices)
+				voice.wanted = false;
+			for (int i = 0; i < g_Scene.strikes; ++i)
+			{
+				const Strike& strike = g_Scene.strike[i];
+				StrikeVoice* voice = NULL;
+				for (StrikeVoice& v : g_StrikeVoices) if (v.alive && v.heard.id == strike.id) voice = &v;
+				if (!voice)
+					for (StrikeVoice& v : g_StrikeVoices) if (!v.alive) { v = StrikeVoice(); v.alive = true; v.age = strike.at; v.cut.at = strike.cut; voice = &v; break; }
+				if (!voice)
+					continue;
+				voice->heard = strike;
+				voice->wanted = true;
+				if (fabsf(voice->age - strike.at) > 0.2f)	// after a pause
+					voice->age = strike.at;
+			}
+		}
+		if (g_Quiet == 0.f && !g_Gun.samples.empty())
+		{
+			for (GunVoice& voice : g_GunVoices)
+				voice.wanted = false;
+			for (int i = 0; i < g_Scene.guns; ++i)
+			{
+				GunVoice* voice = NULL;
+				for (GunVoice& v : g_GunVoices) if (v.alive && v.end < 0.f && v.heard.vehicle == g_Scene.gun[i].vehicle) voice = &v;
+				if (!voice)
+					for (GunVoice& v : g_GunVoices) if (!v.alive) { v = GunVoice(); v.alive = true; v.cut.at = g_Scene.gun[i].cut; voice = &v; break; }
+				if (voice) { voice->heard = g_Scene.gun[i]; voice->wanted = true; }
 			}
 		}
 		for (const Blast& blast : g_Blasts)
@@ -283,8 +430,28 @@ namespace
 					if (!heard) voice.wanted = false;
 					voice.Add(left, right, step);
 				}
+			float callLeft = 0.f, callRight = 0.f;
+			bool calling = false;
 			for (BlastVoice& voice : g_BlastVoices)
-				voice.Add(left, right, step);
+				if (voice.blast.shot == Shot_Inbound)
+				{
+					calling = calling || voice.age < voice.Length();
+					voice.Add(callLeft, callRight, step);
+				}
+				else
+					voice.Add(left, right, step);
+			for (GunVoice& voice : g_GunVoices)
+				if (voice.alive)
+				{
+					if (!heard) voice.wanted = false;
+					voice.Add(left, right, step);
+				}
+			for (StrikeVoice& voice : g_StrikeVoices)
+				if (voice.alive)
+				{
+					if (!heard) voice.wanted = false;
+					voice.Add(left, right, step);
+				}
 
 			// seeker: short, dry pips of one pitch that crowd together and run into a steady tone of the same pitch
 			const bool steady = g_Scene.lock >= 1.f;
@@ -313,8 +480,9 @@ namespace
 			const float alarm = loud * Reed(g_WarnPhase, 0.15f, 0.45f);
 
 			const float volume = g_Volume(g_Scene.volume, 0.05f, step);
-			out[0] += (left * 0.55f + seeker + alarm + no) * volume;
-			out[1] += (right * 0.55f + seeker + alarm + no) * volume;
+			const float under = 1.f - g_Under(calling ? 0.5f : 0.f, 0.12f, step);
+			out[0] = (out[0] + (left * 0.55f + seeker + alarm + no) * volume) * under + callLeft * 0.55f * volume;
+			out[1] = (out[1] + (right * 0.55f + seeker + alarm + no) * volume) * under + callRight * 0.55f * volume;
 		}
 		for (size_t i = 0; i < g_BlastVoices.size();)
 			if (g_BlastVoices[i].age > g_BlastVoices[i].Length()) g_BlastVoices.erase(g_BlastVoices.begin() + i); else ++i;
@@ -337,6 +505,23 @@ void Play(const Scene& scene)
 		if (char* name = strrchr(path, '\\'))
 			strcpy_s(name + 1, path + MAX_PATH - name - 1, "sounds\\railgun.wav");
 		const bool own = g_Rail.Load(path);
+		if (char* name = strrchr(path, '\\'))
+			strcpy_s(name + 1, path + MAX_PATH - name - 1, "a10.wav");
+		Blur2PCAutomation::LogF("Freedom Mod: airstrike sound %s", g_Plane.Load(path) ? path : "generated");
+		if (char* name = strrchr(path, '\\'))
+			strcpy_s(name + 1, path + MAX_PATH - name - 1, "strike_inbound.wav");
+		g_Inbound.Load(path);
+		if (char* name = strrchr(path, '\\'))
+			strcpy_s(name + 1, path + MAX_PATH - name - 1, "minigun.wav");
+		g_Gun.Load(path);
+		if (char* name = strrchr(path, '\\'))
+			strcpy_s(name + 1, path + MAX_PATH - name - 1, "missile.wav");
+		g_Motor.Load(path);
+		if (char* name = strrchr(path, '\\'))
+			strcpy_s(name + 1, path + MAX_PATH - name - 1, "explosion.wav");
+		g_Blast.Load(path);
+		if (char* name = strrchr(path, '\\'))
+			strcpy_s(name + 1, path + MAX_PATH - name - 1, "railgun.wav");
 		Blur2PCAutomation::LogF("Freedom Mod: railgun sound %s, shot at %.2f of %.2f s", own ? path : "generated", g_Rail.shot, g_Rail.Length());
 		Audio::SetExtraMix(&Mix);
 	}
@@ -350,6 +535,7 @@ void Once(const Shot shot, const float left, const float right, const float cut)
 	std::lock_guard<std::mutex> lock(g_Lock);
 	g_Blasts.push_back(blast);
 }
+bool OwnGun() { return !g_Gun.samples.empty(); }
 void Silence()
 {
 	std::lock_guard<std::mutex> lock(g_Lock);

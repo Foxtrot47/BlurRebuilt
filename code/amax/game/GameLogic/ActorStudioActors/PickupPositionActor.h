@@ -142,6 +142,7 @@ public:
 	void										DebugRender(DbUtil::I_DebugRenderPtr debugRenderPtr) const;
 
 	inline bool									IsActive(){return mPickupActive;}
+	bool										Blur2PCFaint() const { return mSemiHidden; }	// [Blur2PC]
 	inline bool									IsEnabled(){return mEnabled;}
 	bool										ViewportIsGhosted(int vp);
 

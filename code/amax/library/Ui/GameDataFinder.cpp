@@ -493,10 +493,10 @@ const WCHAR* C_GameDataFinder::GetVariableText( const char* pVariableName )
 					m_VariableText.Format( L"~~{A}~~ Nitrous");
 					break;
 				case E_PICKUP_TYPE_SHOCK:
-					m_VariableText.Format( L"~~{A}~~ Shock");
+					m_VariableText.Format( L"~~{A}~~ Airstrike");
 					break;
 				case E_PICKUP_TYPE_SHUNT:
-					m_VariableText.Format( L"~~{A}~~ Shunt");
+					m_VariableText.Format( L"~~{A}~~ Missile");
 					break;
 				default:
 					m_VariableText.Format( L"~~{A}~~ - - - -");
@@ -3623,17 +3623,17 @@ void C_GameDataFinder::FormatRaceRewards( UI::C_WideString512& variableText, con
 	{
 		case AMAX_SCORING_EVENT_SHUNT :
 		{
-			variableText.Format( L"%s", L"Shunt" );
+			variableText.Format( L"%s", L"Missile" );	// [Blur2PC] our names, GameLogic/FreedomMod/FreedomModNames.cpp
 			break;
 		}
 		case AMAX_SCORING_EVENT_SHOCK :
 		{
-			variableText.Format( L"%s", L"Shock" );
+			variableText.Format( L"%s", L"Airstrike" );
 			break;
 		}
 		case AMAX_SCORING_EVENT_BARGE :
 		{
-			variableText.Format( L"%s", L"Barge" );
+			variableText.Format( L"%s", L"EMP" );
 			break;
 		}
 		case AMAX_SCORING_EVENT_REPAIR :

@@ -27,6 +27,7 @@ public:
 class C_AnimatedMeshSpecialFX : public C_BaseSpecialFXComponent
 {
 public:
+	virtual bool Blur2PCInWorld() const { return true; }	// [Blur2PC]
 	C_AnimatedMeshSpecialFX();
 
 	//XT Data

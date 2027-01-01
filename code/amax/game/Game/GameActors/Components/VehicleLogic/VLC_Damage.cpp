@@ -2423,7 +2423,8 @@ namespace Components
 							{
 								const RLImpactType* pImpactType	= pRLDamageSystem->mImpactTypes[E_IMPACT_LEVEL_HEAVY];
 
-								if(damage < pRLDamageParameters->mHealthIncrement)
+								// [Blur2PC] the heavy one would hide the airstrike
+								if(damage < pRLDamageParameters->mHealthIncrement || (msg->mPickupType == E_PICKUP_TYPE_SHOCK && Game::C_FreedomMod::Active()))
 									pImpactType	= pRLDamageSystem->mImpactTypes[E_IMPACT_LEVEL_MEDIUM];
 
 								if(pImpactType)

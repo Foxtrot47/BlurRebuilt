@@ -269,6 +269,15 @@ public:
 
 	// Use responsibly! Probably not wise to store a pointer to an actor over multiple frames.
 	::Actors::PickupPositionActor*				GetPickupPositionActor(U32 id);
+	// [Blur2PC] calls visit(actor) for every pickup on the track, also those that cars have dropped
+	template<class Visit> void					Blur2PCPickups(const Visit& visit)
+	{
+		Btl::Map<U32, Actor::C_ActorHandle>* maps[] = { &mPickupPositionActorMap, &mDroppedPickupPositionActorMap };
+		for (Btl::Map<U32, Actor::C_ActorHandle>* map : maps)
+			for (Btl::Map<U32, Actor::C_ActorHandle>::Iterator it = map->Begin(); it != map->End(); ++it)
+				if (::Actors::PickupPositionActor* actor = (::Actors::PickupPositionActor*)m_pGameActorList->GetActorPtr(it->GetValue()))
+					visit(actor);
+	}
 	void										ForceRandomisePickups(U32 p_Seed);
 
 	const int									GetTotalLivePickups() const;

@@ -2,6 +2,7 @@
 
 #include "PickupPositionActor.h"
 
+#include <GameLogic/FreedomMod/FreedomMod.h>	// [Blur2PC]
 #include <GameLogic\GameModes\GameModeDefines.h>
 
 #include <Game/ActorDef/GameActor.h>
@@ -369,6 +370,9 @@ namespace Actors
 		
 
 			SpecialFX::I_SpecialFXInstance* pickupFX = NULL;
+
+			// [Blur2PC] ours are drawn by C_FreedomMod (UpdatePickups); the effect stays, empty
+			struct NoModel { NoModel(bool on) { SpecialFX::C_SpecialFXManager::ms_Blur2PCScreenOnly = on; } ~NoModel() { SpecialFX::C_SpecialFXManager::ms_Blur2PCScreenOnly = false; } } noModel(::Game::C_FreedomMod::Instance().OwnPickup(mPickupType));
 
 			if (mPickupType == E_PICKUP_TYPE_FAN)
 			{

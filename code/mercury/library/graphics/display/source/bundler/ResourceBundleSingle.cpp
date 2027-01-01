@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include <vector>	// [Blur2PC]
 #include <system/serialise.h>
 
 #include <Display/Bundler/ResourceBundlerDefines.h>
@@ -180,6 +181,8 @@ bool C_ResourceBundleSingle::RequiresResourceCount()
 	return true;
 }
 
+namespace Display { namespace ResourceBundler { bool (*g_Blur2PCPicture)(const char* name, U32 width, U32 height, const U8* blocks, bool alpha, std::vector<U32>& picture) = NULL; } }	// [Blur2PC]
+
 void C_ResourceBundleSingle::OnCreateTexture2D(
 	const C_BundleHeader& bundleHeader,
 	const C_ResourceTexture2D& resourceHeader)
@@ -191,6 +194,35 @@ void C_ResourceBundleSingle::OnCreateTexture2D(
 	if (format != E_Format_Unknown)
 	{
 		U8* pData = m_pVidMemory + resourceHeader.offsetData;
+
+		// [Blur2PC] The game may put its own picture in the place of this one (GameLogic/FreedomMod/FreedomModIcons.cpp).
+		if (g_Blur2PCPicture && (format == E_Format_DXT1 || format == E_Format_DXT5))
+		{
+			Util::C_String name((const char*)(m_pSysMemory + bundleHeader.stringTableOffset + resourceHeader.offsetString));
+			name.ConvertToLower();
+			std::vector<U32> picture;
+			const U32 w = resourceHeader.width, h = resourceHeader.height, levels = 3;
+			if (g_Blur2PCPicture(name.Chars(), w, h, pData, format == E_Format_DXT5, picture) && Device()->CreateTexture2D(w, h, levels, 0, E_Format_A8R8G8B8, pTexture))
+			{
+				for (U32 level = 0; level < levels; ++level)
+				{
+					C_LockedRect rect = pTexture->LockRect2D(level);
+					for (U32 y = 0; rect.GetBits() && y < h >> level; ++y)
+						for (U32 x = 0; x < w >> level; ++x)
+						{
+							U32 sum[4] = {};
+							const U32 n = 1u << level;
+							for (U32 k = 0; k < n * n; ++k)
+								for (U32 c = 0; c < 4; ++c)
+									sum[c] += picture[((y << level) + k / n) * w + (x << level) + k % n] >> (8 * c) & 255;
+							((U32*)((U8*)rect.GetBits() + y * rect.GetPitch()))[x] = sum[0] / (n * n) | sum[1] / (n * n) << 8 | sum[2] / (n * n) << 16 | sum[3] / (n * n) << 24;
+						}
+					pTexture->UnlockRect2D(level);
+				}
+				pTexture->SetFileName(name);
+				return;
+			}
+		}
 
 		U32 flags = E_Usage_Bundled | E_Usage_Indirect;
 

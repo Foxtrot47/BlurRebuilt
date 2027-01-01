@@ -16,6 +16,7 @@ namespace SpecialFX
 class C_ParticleSpecialFX : public C_BaseSpecialFXComponent
 {
 public:
+	virtual bool Blur2PCInWorld() const { return true; }	// [Blur2PC]
 	C_ParticleSpecialFX();
 
 	//XT Data

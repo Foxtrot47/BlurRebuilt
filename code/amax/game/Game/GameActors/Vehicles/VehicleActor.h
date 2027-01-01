@@ -638,6 +638,7 @@ public:
 	bool										Blur2PCHasBoot() const { return m_Blur2PCBoot.Size() > 0; }	// [Blur2PC] a lid that can open
 	void										Blur2PCSetBoot(float angle) { m_Blur2PCBootAngle = angle; }	// radians
 	Maths::HVec3								Blur2PCBodyCentre() const;	// [Blur2PC] of the box GetExtents measures, in the car's space
+	const Effects::C_ExhaustEffect&				Blur2PCExhausts() const { return m_ExhaustEffects; }	// [Blur2PC]
 //	Maths::HVec3								GetCentre() { return m_pVehicleModel->GetModelInput()->m_vCentre; }
 
 	void										SetOverideControls(RacingPhysics::CarControls& controls);

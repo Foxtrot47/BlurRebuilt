@@ -11,6 +11,7 @@
 #include <Game/GameWorld/GameWorld.h>
 #include <GameLogic/FreedomMod/FreedomMod.h>
 #include <GameLogic/FreedomMod/FreedomModCommon.h>
+#include <GameLogic/FreedomMod/FreedomModIcons.h>
 #include <GameLogic/FreedomMod/FreedomModSound.h>
 #include <Game/Messaging/PickupActorMessages.h>
 #include <GameLogic/Layers/AmaxWorldLayer.h>
@@ -38,7 +39,7 @@ namespace
 {
 	const float RailCool = 0.9f, RailCore = 0.5f, RailField = 1.5f;	// metres from a car's bodywork to the beam
 	const float RailKnock = 15.f, RailFieldKnock = 9.f, RailKick = 9.f, RailBoost = 13.f;	// m/s
-	const float GunRange = 110.f, GunSeconds = 3.f, GunRate = 18.f, GunSpread = 1.1f;	// rounds a second, degrees
+	const float GunRange = 200.f, GunSeconds = 3.28f, GunSpinUp = 0.48f, GunRate = 18.f, GunSpread = 1.1f;	// rounds a second, degrees
 	const int   GunRoundsPerHit = 13;	// so at most four hits in a burst
 	const float MissileInner = 0.f, MissileOuter = 7.f;
 	const float ShieldReach = 6.5f, ShieldPause = 2.5f;
@@ -59,11 +60,11 @@ bool C_FreedomMod::Active()
 
 void C_FreedomMod::Clear()
 {
-	m_Particles.clear(); m_Beams.clear(); m_Rings.clear(); m_Guns.clear(); m_Rails.clear();
+	m_Particles.clear(); m_Beams.clear(); m_Rings.clear(); m_Emps.clear(); m_Bolts.clear(); m_Guns.clear(); m_Tracers.clear(); m_OnTrack.clear(); m_Rails.clear(); m_Strikes.clear();
 	FreedomModSound::Silence();
 	m_Lock = m_LockAge = m_LockLost = 0.f; m_LockTarget = m_Player = -1;
 	m_Flights.clear();
-	m_Time = 0.f; m_Tracked.clear(); m_Cars.clear(); m_AlreadyHit.clear(); m_Hidden.clear(); m_Knocked.clear();
+	m_Time = 0.f; m_Tracked.clear(); m_Cars.clear(); m_AlreadyHit.clear(); m_Hidden.clear(); m_Screen.clear(); m_Knocked.clear();
 }
 
 float C_FreedomMod::Random(const float from, const float to)
@@ -80,9 +81,9 @@ bool C_FreedomMod::Hides(const RLPickupSpecialFX* effects)
 		return false;
 	if (m_Hidden.empty())
 	{
-		const E_PICKUP_TYPE types[] = { E_PICKUP_TYPE_SHUNT, E_PICKUP_TYPE_BARGE, E_PICKUP_TYPE_BOMB, E_PICKUP_TYPE_SHIELD, E_PICKUP_TYPE_BLINDFIRE, E_PICKUP_TYPE_NITROUS };
+		const E_PICKUP_TYPE types[] = { E_PICKUP_TYPE_SHUNT, E_PICKUP_TYPE_BARGE, E_PICKUP_TYPE_BOMB, E_PICKUP_TYPE_SHIELD, E_PICKUP_TYPE_BLINDFIRE, E_PICKUP_TYPE_NITROUS, E_PICKUP_TYPE_SHOCK };
 		const auto hide = [this](const XtArray<RLPickupSpecialFX>& list) { if (list.count > 0) m_Hidden.push_back(list.elements); };
-		for (int t = 0; t < 6; ++t)
+		for (int t = 0; t < 7; ++t)
 		{
 			const RLPickupType* type = RLDatabase::Instance().GetPickupType(types[t]);
 			if (!type)
@@ -93,7 +94,10 @@ bool C_FreedomMod::Hides(const RLPickupSpecialFX* effects)
 				if (!levels[l] || !levels[l]->mSpecialFX)
 					continue;
 				const RLSpecialFXBase& fx = *levels[l]->mSpecialFX;
+				const size_t before = m_Hidden.size();
 				hide(fx.mChargingSpecialFX); hide(fx.mFiredSpecialFX); hide(fx.mHitVehicleSpecialFX); hide(fx.mShieldedSpecialFX);
+				if (types[t] == E_PICKUP_TYPE_NITROUS)
+					m_Screen.insert(m_Screen.end(), m_Hidden.begin() + before, m_Hidden.end());
 			}
 			// the lists of a type's own belong to its normal level; the classes read them from there
 			if (!levels[0] || !levels[0]->mSpecialFX)
@@ -118,6 +122,26 @@ bool C_FreedomMod::Hides(const RLPickupSpecialFX* effects)
 	return std::find(m_Hidden.begin(), m_Hidden.end(), effects) != m_Hidden.end();
 }
 
+bool C_FreedomMod::OwnPickup(const E_PICKUP_TYPE type) const
+{
+	return Active() && !FreedomModIcons::Strip().empty() && (type == E_PICKUP_TYPE_SHUNT || type == E_PICKUP_TYPE_BOMB || type == E_PICKUP_TYPE_SHOCK || type == E_PICKUP_TYPE_BARGE
+		|| type == E_PICKUP_TYPE_BLINDFIRE || type == E_PICKUP_TYPE_NITROUS || type == E_PICKUP_TYPE_SHIELD);
+}
+
+void C_FreedomMod::UpdatePickups()
+{
+	m_OnTrack.clear();
+	Layer()->Blur2PCPickups([this](::Actors::PickupPositionActor* actor)
+	{
+		if (!actor->IsActive() || !OwnPickup(actor->GetEnumPickupType()))
+			return;
+		const OnTrack pickup = { actor->GetEnumPickupType(), V3(actor->GetMatrix().AW()), actor->Blur2PCFaint() };
+		m_OnTrack.push_back(pickup);
+	});
+}
+
+bool C_FreedomMod::KeepsScreen(const RLPickupSpecialFX* effects) const { return std::find(m_Screen.begin(), m_Screen.end(), effects) != m_Screen.end(); }
+
 // ------------------------------------------------------------------ hits
 
 int C_FreedomMod::Damage(const E_PICKUP_TYPE type, const E_PICKUP_HIT_TYPE hit, const int bar, const int original) const
@@ -126,7 +150,7 @@ int C_FreedomMod::Damage(const E_PICKUP_TYPE type, const E_PICKUP_HIT_TYPE hit, 
 	float bars;	// cars have three to five of them, and ExtraHealthBars
 	switch (type)
 	{
-	case E_PICKUP_TYPE_SHOCK:		return major ? original : original / 2;	// still the original one
+	case E_PICKUP_TYPE_SHOCK:		bars = 2.5f; break;					// airstrike
 	case E_PICKUP_TYPE_BOMB:		bars = major ? 3.f : 0.5f; break;	// railgun, and the field around the beam
 	case E_PICKUP_TYPE_SHUNT:		bars = major ? 1.5f : 0.5f; break;	// missile, and its splash
 	case E_PICKUP_TYPE_BARGE:		bars = 0.5f; break;					// EMP: mostly disables
@@ -195,6 +219,9 @@ bool C_FreedomMod::React(const int victim, const int firer, const E_PICKUP_TYPE 
 	case E_PICKUP_TYPE_BOMB:	// railgun: the car the beam goes through loses its power-ups for a moment
 		if (hit == E_PICKUP_HIT_TYPE_MAJOR)
 			Jam(victim, 1.f, 1.f);	// Shoot throws it
+		return true;
+	case E_PICKUP_TYPE_SHOCK:	// airstrike: UpdateStrikes throws it
+		Jam(victim, 1.5f, 1.f);
 		return true;
 	case E_PICKUP_TYPE_BARGE:	// EMP: dead electronics instead of a shove
 		Jam(victim, 3.5f, 0.55f);
@@ -300,13 +327,13 @@ C_FreedomMod::V3 C_FreedomMod::RailWay(const int vehicle, const bool backwards, 
 }
 
 // Where a computer driver has a car in line for its railgun: 1 ahead, -1 behind, 0 nowhere.
-int C_FreedomMod::RailLine(const int vehicle) const
+int C_FreedomMod::RailLine(const int vehicle)
 {
 	const Frame me = Body(vehicle);
-	const V3 size(Car(vehicle)->GetExtents());
+	const float roof = Roof(vehicle);
 	for (int way = 1; way >= -1; way -= 2)
 	{
-		const V3 muzzle = RailMuzzle(RailMount(me, size, way < 0)), ahead = me.z * (float)way, level = Unit(V3(ahead.x, 0.f, ahead.z));
+		const V3 muzzle = RailMuzzle(RailMount(me, roof, way < 0)), ahead = me.z * (float)way, level = Unit(V3(ahead.x, 0.f, ahead.z));
 		for (int i = 0; i < Layer()->GetNumVehicles(); ++i)
 		{
 			if (i == vehicle || !CanBeHit(i) || VehiclesAreTeammates((S8)vehicle, (S8)i))
@@ -365,6 +392,9 @@ bool C_FreedomMod::Fire(const int vehicle, const E_PICKUP_TYPE type, const bool 
 	case E_PICKUP_TYPE_SHUNT:
 		PrepareLaunch(vehicle);
 		return true;
+	case E_PICKUP_TYPE_SHOCK:
+		CallStrike(vehicle);
+		return true;
 	case E_PICKUP_TYPE_BOMB:
 	{
 		Rail rail = { vehicle, backwards, RailCharge(), false };
@@ -383,7 +413,7 @@ bool C_FreedomMod::Fire(const int vehicle, const E_PICKUP_TYPE type, const bool 
 				return true;
 			}
 		Gun gun;
-		gun.vehicle = vehicle; gun.backwards = backwards; gun.left = GunSeconds; gun.next = 0.2f; gun.rounds = 0;
+		gun.vehicle = vehicle; gun.backwards = backwards; gun.left = GunSeconds; gun.next = GunSpinUp; gun.rounds = 0;
 		gun.hits.assign(Layer()->GetNumVehicles(), 0);
 		m_Guns.push_back(gun);
 		return true;
@@ -395,8 +425,8 @@ bool C_FreedomMod::Fire(const int vehicle, const E_PICKUP_TYPE type, const bool 
 	case E_PICKUP_TYPE_BARGE:
 	{
 		const RLPickupType* barge = RLDatabase::Instance().GetPickupType(E_PICKUP_TYPE_BARGE);
-		Ring ring = { Body(vehicle).at, 0.f, 0.55f, ((const RLBargeBalancingData*)barge->mNormal->mBalancingData)->mRadius, V3(0.35f, 0.65f, 1.f), vehicle };
-		m_Rings.push_back(ring);
+		const Emp emp = { vehicle, 0.f, ((const RLBargeBalancingData*)barge->mNormal->mBalancingData)->mRadius, 0.f };
+		m_Emps.push_back(emp);
 		return false;
 	}
 	default:
@@ -409,7 +439,7 @@ void C_FreedomMod::Shoot(const Rail& rail)
 	if (!CanBeHit(rail.vehicle))
 		return;
 	const Frame me = Body(rail.vehicle);
-	const V3 muzzle = RailMuzzle(RailMount(me, V3(Car(rail.vehicle)->GetExtents()), rail.backwards));
+	const V3 muzzle = RailMuzzle(RailMount(me, Roof(rail.vehicle), rail.backwards));
 	int planned;
 	const V3 direction = RailWay(rail.vehicle, rail.backwards, muzzle, planned);
 	const float reach = WorldDistance(muzzle, direction, RailRange());	// through cars, until a wall
@@ -483,12 +513,21 @@ void C_FreedomMod::UpdateGun(Gun& gun, const float dt)
 		++gun.rounds;
 		const Frame me = Body(gun.vehicle);
 		const V3 carried(Car(gun.vehicle)->GetVelocity());
-		const float height = Car(gun.vehicle)->GetExtents().Y(), side = gun.backwards ? -1.f : 1.f;
-		const V3 muzzle = me.Point(0.f, height + 0.25f, 0.95f * side);
+		const float side = gun.backwards ? -1.f : 1.f;
+		const V3 muzzle = GunMuzzle(GunMount(me, Roof(gun.vehicle), gun.backwards));
+		// where the car points. Only up and down, which nobody can steer, it follows the road to a car in front of it.
 		V3 direction = me.z * side;
-		const int target = Aim(gun.vehicle, gun.backwards, GunRange, 9.f);
-		if (target != -1)
-			direction = Unit(Body(target).at - muzzle);
+		const V3 level = Unit(V3(direction.x, 0.f, direction.z));
+		float nearest = GunRange;
+		for (int i = 0; i < Layer()->GetNumVehicles(); ++i)
+		{
+			const V3 way = Body(i).at - muzzle;
+			const float along = Dot(way, level);
+			if (i == gun.vehicle || along < 2.f || along > nearest || !CanBeHit(i) || fabsf(way.y) > 0.15f * along + 1.f || Length(V3(way.x, 0.f, way.z) - level * along) > 2.2f)
+				continue;
+			nearest = along;
+			direction = Unit(level + V3(0, way.y / along, 0));
+		}
 		const float spread = tanf(GunSpread * 3.14159265f / 180.f);
 		direction = Unit(direction + me.x * Random(-spread, spread) + me.y * Random(-spread, spread));
 		float reach = WorldDistance(muzzle, direction, GunRange);
@@ -497,53 +536,102 @@ void C_FreedomMod::UpdateGun(Gun& gun, const float dt)
 		{
 			if (i == gun.vehicle || !CanBeHit(i))
 				continue;
-			const V3 way = Body(i).at - muzzle;
-			const float along = Dot(way, direction);
-			if (along > 0.f && along < reach && Length(way - direction * along) < 1.3f)
+			V3 on;
+			if (GapToBody(Body(i), V3(Car(i)->GetExtents()), muzzle, direction, reach, on) < 0.25f)
 			{
 				victim = i;
-				reach = along;
+				reach = Dot(on - muzzle, direction);
 			}
 		}
 		const V3 end = muzzle + direction * reach;
-		if (gun.rounds % 2 == 0)
-		{
-			Beam tracer = { muzzle + direction * Maths::Min(4.f, reach * 0.5f), end, V3(3.f, 1.9f, 0.7f), 0.f, 0.05f, 0.035f, false, false };
-			m_Beams.push_back(tracer);
-		}
-		Particle flash = { muzzle, carried, V3(4.f, 2.6f, 1.1f), 0.f, 0.045f, 0.32f, 0.12f, 1.f, 0.f, 0.f, true };
+		const Tracer tracer = { muzzle, end, 0.f };
+		m_Tracers.push_back(tracer);
+		Particle flash = { muzzle, carried, V3(6.f, 3.6f, 1.3f), 0.f, 0.06f, 0.75f, 0.45f, 1.f, 0.f, 0.f, true };
 		m_Particles.push_back(flash);
+		Particle burst = { end, victim != -1 ? V3(Car(victim)->GetVelocity()) : V3(), V3(5.f, 2.8f, 0.9f), 0.f, 0.08f, 0.34f, 0.15f, reach < GunRange - 1.f ? 1.f : 0.f, 0.f, 0.f, true };
+		m_Particles.push_back(burst);
+		if (victim == -1 && reach < GunRange - 1.f)
+			Smoke(end, V3(Random(-1, 1), Random(1, 4), Random(-1, 1)), 0.35f, 0.12f, 0.7f, Random(0.4f, 0.9f), 0.35f);
 		if (gun.rounds % 3 == 0)
 			Smoke(muzzle, carried * 0.8f + V3(0, 0.8f, 0), 0.6f, 0.1f, 0.5f, 0.5f, 0.18f);
-		if (gun.rounds % 4 == 1)
+		if (gun.rounds % 4 == 1 && !FreedomModSound::OwnGun())
 			Sound(gun.vehicle, E_PICKUP_TYPE_BLINDFIRE, Car(gun.vehicle)->GetMatrix(), false);
-		for (int i = 0; i < 3; ++i)
-			Spark(end, V3(Random(-5, 5), Random(1, 6), Random(-5, 5)) + (victim != -1 ? V3(Car(victim)->GetVelocity()) : V3()), V3(3.f, 1.8f, 0.6f), 0.035f, Random(0.12f, 0.35f));
+		for (int i = 0; i < 6 && reach < GunRange - 1.f; ++i)
+			Spark(end, V3(Random(-7, 7), Random(1, 8), Random(-7, 7)) + (victim != -1 ? V3(Car(victim)->GetVelocity()) : V3()), V3(3.f, 1.8f, 0.6f), 0.035f, Random(0.12f, 0.35f));
 		if (victim != -1 && ++gun.hits[victim] % GunRoundsPerHit == 0)
+#ifndef CFG_GOLD
+		{
+			if (getenv("BLUR_FREEDOM_TEST"))
+				Blur2PCAutomation::LogF("Freedom Mod: %.2f minigun of car %d hits car %d, %.0f m", Logic(0)->GetRLC()->GetRaceTime(), gun.vehicle, victim, reach);
+#endif
 			Hit(victim, gun.vehicle, E_PICKUP_TYPE_BLINDFIRE, E_PICKUP_HIT_TYPE_MAJOR, muzzle, C_PickupsManager::Instance().AllocateUniqueId(gun.vehicle), gun.hits[victim] % (GunRoundsPerHit * 3) == 0);	// every third shakes the car
+#ifndef CFG_GOLD
+		}
+#endif
 	}
 }
 
-void C_FreedomMod::Explode(const V3& at, const float size)
+void C_FreedomMod::Explode(const V3& at, const float size, const float smoke)
 {
 	Particle flash = { at, V3(), V3(7.f, 5.f, 2.6f), 0.f, 0.14f, size * 0.9f, size * 1.3f, 1.f, 0.f, 0.f, true };
 	m_Particles.push_back(flash);
-	Ring ring = { at, 0.f, 0.35f, size * 2.6f, V3(0.9f, 0.75f, 0.55f), -1 };
+	Ring ring = { at, 0.f, 0.35f, size * 2.6f, V3(0.9f, 0.75f, 0.55f) };
 	m_Rings.push_back(ring);
-	for (int i = 0; i < 34; ++i)	// fire
+	for (int i = 0; i < (int)(34 * (0.35f + 0.65f * smoke)); ++i)	// fire
 	{
 		const V3 way = Unit(V3(Random(-1, 1), Random(0.f, 1.2f), Random(-1, 1)));
 		const float hot = Random(0.5f, 1.f);
 		Particle fire = { at + way * (size * 0.2f), way * (size * Random(1.5f, 4.f)), V3(4.5f * hot, 1.7f * hot * hot, 0.35f * hot), 0.f, Random(0.35f, 0.95f), size * 0.3f, size * 0.75f, 0.9f, 3.f, 2.f, true };
 		m_Particles.push_back(fire);
 	}
-	for (int i = 0; i < 30; ++i)
+	for (int i = 0; i < (int)(30 * smoke); ++i)
 	{
 		const V3 way = Unit(V3(Random(-1, 1), Random(0.f, 1.f), Random(-1, 1)));
 		Smoke(at + way * (size * 0.3f), way * (size * Random(0.6f, 2.f)) + V3(0, 1.5f, 0), Random(0.1f, 0.3f), size * 0.3f, size * Random(0.8f, 1.25f), Random(1.4f, 3.f), 0.42f);
 	}
 	for (int i = 0; i < 40; ++i)
 		Spark(at, V3(Random(-16, 16), Random(3, 17), Random(-16, 16)), V3(4.f, 2.f, 0.6f), 0.06f, Random(0.5f, 1.3f));
+}
+
+void C_FreedomMod::UpdateEmps(const float dt)
+{
+	for (size_t e = 0; e < m_Emps.size();)
+	{
+		Emp& emp = m_Emps[e];
+		const V3 centre = Body(emp.vehicle).at;
+		// strikes crowd at the start and thin out
+		for (emp.next -= dt; emp.next <= 0.f && emp.age < 0.85f * EmpSeconds(); emp.next += 0.016f + 0.07f * emp.age)
+		{
+			Bolt bolt = { emp.vehicle, -1, V3(), 0.f, Random(0.1f, 0.24f), Random(0.6f, 1.f), (U32)Random(1, 60000) };
+			const float luck = Random(0, 1);
+			int near_[32], count = 0;
+			for (int i = 0; i < Layer()->GetNumVehicles() && count < 32; ++i)
+				if (i != emp.vehicle && CanBeHit(i) && Length(Body(i).at - centre) < emp.radius)
+					near_[count++] = i;
+			if (count && luck < 0.45f)
+			{
+				bolt.car = near_[Maths::Min((int)Random(0, (float)count), count - 1)];
+				bolt.size = 1.3f;
+			}
+			else
+			{
+				const float angle = Random(0, 2.f * Pi), far_ = emp.radius * sqrtf(Random(0.05f, 1.f));
+				bolt.to = centre + V3(cosf(angle) * far_, 0.f, sinf(angle) * far_);
+				if (luck > 0.93f)
+					bolt.to = bolt.to + V3(0, Random(9, 16), 0);
+				else
+				{
+					bolt.to.y -= Maths::Clamp(Height(bolt.to), -1.5f, 4.f);
+					for (int k = 0; k < 4; ++k)
+						Spark(bolt.to + V3(0, 0.1f, 0), V3(Random(-4, 4), Random(1, 5), Random(-4, 4)), V3(1.f, 2.4f, 5.f), 0.035f, Random(0.15f, 0.4f));
+				}
+			}
+			m_Bolts.push_back(bolt);
+		}
+		emp.age += dt;
+		if (emp.age >= EmpSeconds()) m_Emps.erase(m_Emps.begin() + e);
+		else ++e;
+	}
 }
 
 void C_FreedomMod::Smoke(const V3& at, const V3& speed, const float grey, const float from, const float to, const float life, const float alpha)
@@ -579,9 +667,29 @@ void C_FreedomMod::Test()
 			Blur2PCAutomation::LogF("Freedom Mod: %.2f car %d health %d -> %d of %d, position %d", time, i, health[i], now, Logic(i)->GetMaxHealth(), Logic(i)->GetPositionInfo().mRacePosition);
 		health[i] = now;
 	}
+	if ((int)(time / 10.f) != (int)(last / 10.f) && health.size() > 9)	// how far the leader is ahead
+	{
+		std::vector<float> places;
+		for (int i = 0; i < (int)health.size(); ++i)
+			places.push_back(Logic(i)->GetPositionInfo().mDistanceFromStart);
+		std::sort(places.begin(), places.end());
+		Blur2PCAutomation::LogF("Freedom Mod: %.0f leader %.3f, ahead of the 5th by %.3f, of the middle by %.3f, of car 0 by %.3f", time, places.back(), places.back() - places[places.size() - 5], places.back() - places[places.size() / 2], places.back() - Logic(0)->GetPositionInfo().mDistanceFromStart);
+	}
 	for (const char* at = script; at; at = strchr(at, ';') ? strchr(at, ';') + 1 : NULL)
 	{
 		float when; int car; char name[32] = {}, way[32] = {};
+		// "6.8 0 brake", "6.8 0 left", "6.8 0 right": what a driver could do, 11 m/s2 for 1.5 s, or 9 m/s2 to a side for 0.8 s
+		if (sscanf(at, "%f %d %31[a-z]", &when, &car, name) == 3 && car < (int)health.size() && (!strcmp(name, "brake") || !strcmp(name, "left") || !strcmp(name, "right")))
+		{
+			const bool brake = name[0] == 'b';
+			if (time >= when && time < when + (brake ? 1.5f : 0.8f))
+			{
+				SharedPhysics::C_RigidBody& body = Car(car)->GetCollisionBody()->GetBody();
+				const Frame f = Body(car);
+				body.AddImpulse(((brake ? f.z * -11.f : f.x * (name[0] == 'l' ? -9.f : 9.f)) * ((time - last) * (float)body.Mass())).H());
+			}
+			continue;
+		}
 		if (sscanf(at, "%f %d %31[a-z] %31[a-z]", &when, &car, name, way) < 3 || when <= last || when > time || car >= (int)health.size())
 			continue;
 		const struct { const char* name; E_PICKUP_TYPE type; } names[] = { { "shunt", E_PICKUP_TYPE_SHUNT }, { "shock", E_PICKUP_TYPE_SHOCK }, { "barge", E_PICKUP_TYPE_BARGE }, { "rail", E_PICKUP_TYPE_BOMB }, { "shield", E_PICKUP_TYPE_SHIELD }, { "bolt", E_PICKUP_TYPE_BLINDFIRE }, { "nitro", E_PICKUP_TYPE_NITROUS } };
@@ -596,6 +704,11 @@ void C_FreedomMod::Test()
 			}
 			if (widest > 0.f)
 				PrepareLaunch(car);
+		}
+		if (!strcmp(name, "strike"))	// at car 0
+		{
+			CallStrike(car);
+			m_Strikes.back().target = 0;
 		}
 		if (!strcmp(name, "hold"))	// "4 0 hold shunt" puts one on the car
 			for (const auto& n : names)
@@ -703,7 +816,7 @@ void C_FreedomMod::Update(const float dt)
 			m_Flights.erase(id);
 			Explode(t.now.at, 1.8f);
 			const Heard boom = Hear(t.now.at, m_Eye, m_EyeRight, 30.f);
-			FreedomModSound::Once(FreedomModSound::Shot_Boom, boom.left, boom.right, boom.cut);
+			FreedomModSound::Once(FreedomModSound::Shot_Hit, boom.left, boom.right, boom.cut);
 			Blast(t.now.at, MissileInner, MissileOuter, t.firer, t.type, id);
 		}
 	}
@@ -711,6 +824,8 @@ void C_FreedomMod::Update(const float dt)
 		m_AlreadyHit.clear();
 	Seek(dt);
 	UpdateMissiles(dt);
+	UpdateStrikes(dt);
+	UpdatePickups();
 	Sounds(dt);
 
 	for (int i = 0; i < cars; ++i)
@@ -721,9 +836,11 @@ void C_FreedomMod::Update(const float dt)
 		const Frame me = Body(i);
 		const V3 speed(Car(i)->GetVelocity());
 		const Maths::HVec3 size = Car(i)->GetExtents();
-		if (car.nitro > 0.f)
-			for (int side = -1; side <= 1; side += 2)
-				Smoke(me.Point(0.45f * side, -size.Y() * 0.28f, -size.Z() - 0.9f), speed * 0.75f, 0.9f, 0.12f, 0.6f, 0.35f, 0.12f);
+		if (car.jam > 0.f && Random(0, 1) < 9.f * dt && CanBeHit(i))	// what is left of it crawls over the car
+		{
+			const Bolt bolt = { i, i, V3(Random(-1, 1), Random(-0.6f, 1), Random(-1, 1)), 0.f, Random(0.08f, 0.16f), -1.f, (U32)Random(1, 60000) };
+			m_Bolts.push_back(bolt);
+		}
 		if (car.jam > 0.f && Random(0, 1) < 0.5f)
 			Spark(me.Point(Random(-0.8f, 0.8f), size.Y() * 0.5f, Random(-1.5f, 1.8f)), speed + V3(Random(-2, 2), Random(1, 4), Random(-2, 2)), V3(0.8f, 1.6f, 4.f), 0.04f, Random(0.15f, 0.4f));
 		// the EMP shield jams whoever comes close
@@ -755,10 +872,11 @@ void C_FreedomMod::Update(const float dt)
 	}
 	const auto age = [dt](auto& all) { for (size_t i = 0; i < all.size();) { all[i].age += dt; if (all[i].age >= all[i].life) all.erase(all.begin() + i); else ++i; } };
 	age(m_Beams);
+	for (size_t i = 0; i < m_Tracers.size();)
+		if ((m_Tracers[i].age += dt) * TracerSpeed() > Length(m_Tracers[i].to - m_Tracers[i].from) + 20.f) m_Tracers.erase(m_Tracers.begin() + i); else ++i;
 	age(m_Rings);
-	for (Ring& ring : m_Rings)
-		if (ring.vehicle >= 0 && ring.vehicle < cars)
-			ring.at = Body(ring.vehicle).at;
+	age(m_Bolts);
+	UpdateEmps(dt);
 	if (m_Particles.size() > 6000)	// a full grid firing at once
 		m_Particles.erase(m_Particles.begin(), m_Particles.begin() + (m_Particles.size() - 6000));
 }

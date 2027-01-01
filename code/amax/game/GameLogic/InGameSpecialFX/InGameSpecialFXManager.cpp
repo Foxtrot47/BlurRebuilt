@@ -528,8 +528,11 @@ namespace Game
 	void C_InGameSpecialFXManager::CreateSpecialFX(const XtArray<RLPickupSpecialFX>& sfx, Maths::HMat43 matrix, Maths::HVec3 velocity, Maths::HVec3 planePos, Maths::C_Normal planeNormal, int firingIdx, 
 		int targetIdx, U32 id, E_InGameSpecialFX_Trigger priority, float liveTime, Maths::HVec3 scale, Maths::HVec3 offset, bool mExtraOption)
 	{
-		if(C_FreedomMod::Instance().Hides(sfx.elements))	// [Blur2PC]
+		// [Blur2PC] hidden, but for what the nitro does to the picture
+		const bool hidden = C_FreedomMod::Instance().Hides(sfx.elements);
+		if(hidden && !C_FreedomMod::Instance().KeepsScreen(sfx.elements))
 			return;
+		struct ScreenOnly { ScreenOnly(bool on) { SpecialFX::C_SpecialFXManager::ms_Blur2PCScreenOnly = on; } ~ScreenOnly() { SpecialFX::C_SpecialFXManager::ms_Blur2PCScreenOnly = false; } } screenOnly(hidden);
 
 		for( int i = 0; i < sfx.count; i++ )
 		{

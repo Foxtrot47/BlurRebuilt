@@ -1,4 +1,5 @@
 #include <GameApp.h>
+#include <GameLogic/FreedomMod/FreedomMod.h>	// [Blur2PC]
 #include <Game/Game.h>	// [Blur2PC]
 
 #include "../Layers/RaceBookLayer.h"
@@ -160,6 +161,8 @@ namespace Actors
 			}
 		
 			SpecialFX::I_SpecialFXInstance* pickupFX = NULL;
+			// [Blur2PC] as in PickupPositionActor
+			struct NoModel { NoModel(bool on) { SpecialFX::C_SpecialFXManager::ms_Blur2PCScreenOnly = on; } ~NoModel() { SpecialFX::C_SpecialFXManager::ms_Blur2PCScreenOnly = false; } } noModel(::Game::C_FreedomMod::Instance().OwnPickup(mPickupType));
 			if(pPickup->mPickupSpecialFXDecoy.Object())
 				pickupFX = SpecialFX::C_SpecialFXManager::CreateSpecialFXInstance(pPickup->mPickupSpecialFXDecoy, m_pRLC->GetGameWorld()->GetContextProvider(), C_GameApp::GetInstance()->GetSpecialFXResourceBag().RawPtr(), m_pVisDetect);
 

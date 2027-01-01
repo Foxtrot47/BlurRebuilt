@@ -7,6 +7,7 @@
 #include <Game/GameActors/Vehicles/VehicleActor.h>
 #include <Game/GameActors/VehicleLogic/VehicleLogicActor.h>
 #include <GameLogic/FreedomMod/FreedomModCommon.h>
+#include <GameLogic/FreedomMod/FreedomModIcons.h>
 #include <GameLogic/Layers/RaceBookLayer.h>
 #include <GameLogic/Layers/RaceLogicLayer.h>
 #include <GameApp.h>
@@ -136,23 +137,115 @@ namespace
 		b.Tube(arm, 0, 0, -0.5f * Length(way), 0.055f, 0.05f, 0.05f, 10, Dark, 0.6f);	// piston
 	}
 
-	Frame Mount(const Frame& car, const V3& size, const float rise, const bool backwards)
+	// A gun from a file beside the game, models\\minigun.bin or models\\railgun.bin: four meshes of points (place,
+	// normal, place on the picture, whether it glows) and triangles; then the picture and its smaller copies. What
+	// is fixed and what turns, close up; then the same from afar. Without the file the gun is built from simple shapes.
+	struct GunModel
 	{
-		Frame f = car;
-		f.at = car.Point(0.f, size.y - 0.35f * (1.f - rise), -0.1f);
-		if (backwards) { f.z = f.z * -1.f; f.x = f.x * -1.f; }
-		return f;
+		struct Point { V3 at, normal; float u, v, glow; };
+		struct Mesh { std::vector<Point> points; std::vector<U32> order; } mesh[4];
+		Display::C_Texture2D texture;
+		std::vector<Sprite> out;		// of all cars in this picture
+		bool tried, ready;
+		GunModel() : tried(false), ready(false) {}
+		bool Load(const char* name)
+		{
+			if (tried)
+				return ready;
+			tried = true;
+			char path[MAX_PATH] = {};
+			GetModuleFileNameA(NULL, path, MAX_PATH);
+			if (char* last = strrchr(path, '\\'))
+				sprintf_s(last + 1, path + MAX_PATH - last - 1, "models\\%s.bin", name);
+			FILE* file = fopen(path, "rb");
+			U32 head[2];
+			bool good = file && fread(head, 4, 2, file) == 2 && head[0] == 0x47535241 && head[1] == 4;
+			for (int m = 0; good && m < 4; ++m)
+			{
+				good = fread(head, 4, 2, file) == 2 && head[0] < 50000 && head[1] < 200000;
+				if (!good || !head[1])
+					continue;
+				mesh[m].points.resize(head[0]);
+				mesh[m].order.resize(head[1]);
+				good = fread(&mesh[m].points[0], sizeof(Point), head[0], file) == head[0] && fread(&mesh[m].order[0], 4, head[1], file) == head[1]
+					&& *std::max_element(mesh[m].order.begin(), mesh[m].order.end()) < head[0];
+			}
+			good = good && fread(head, 4, 2, file) == 2 && head[0] - 1 < 4096 && head[1] - 1 < 4096;
+			U32 levels = 0;
+			good = good && fread(&levels, 4, 1, file) == 1 && levels - 1 < 12 && Display::Device()->CreateTexture2D(head[0], head[1], levels, 0, Display::E_Format_A8R8G8B8, &texture);
+			for (U32 level = 0; good && level < levels; ++level)
+			{
+				const U32 w = Maths::Max(head[0] >> level, 1u), h = Maths::Max(head[1] >> level, 1u);
+				Display::C_LockedRect rect = texture.LockRect2D(level);
+				for (U32 y = 0; good && y < h; ++y)
+					good = rect.GetBits() && fread((U8*)rect.GetBits() + y * rect.GetPitch(), 4, w, file) == w;
+				texture.UnlockRect2D(level);
+			}
+			if (file)
+				fclose(file);
+			return ready = good;
+		}
+		// `spin` turns the second mesh about the line along z at this height; `heat` makes its front glow, `charge` what glows by itself.
+		void Add(const Builder& b, const Frame& f, const float spin, const float height, const float heat, const float charge)
+		{
+			static std::vector<Sprite> lit;
+			const int far_ = Length(f.at - b.eye) > 16.f ? 2 : 0;
+			for (int m = far_; m < far_ + 2; ++m)
+			{
+				Frame g = f;
+				if (m & 1)
+				{
+					g.x = f.x * cosf(spin) + f.y * sinf(spin);
+					g.y = f.y * cosf(spin) - f.x * sinf(spin);
+					g.at = f.Point(0, height, 0) - g.y * height;
+				}
+				lit.resize(mesh[m].points.size());
+				for (size_t i = 0; i < lit.size(); ++i)
+				{
+					const Point& p = mesh[m].points[i];
+					const V3 at = g.Point(p.at.x, p.at.y, p.at.z);
+					// some light from all round, or a gun against the sky is only a shadow
+					V3 c = b.Shade(at, g.x * p.normal.x + g.y * p.normal.y + g.z * p.normal.z, V3(1, 1, 1), 0.5f) + b.sky * 0.45f;
+					c = Mix(c, V3(3.f, 1.5f, 0.45f) * (0.8f + 4.f * charge), p.glow);
+					if (m & 1)
+						c = c + V3(3.f, 0.7f, 0.15f) * (heat * Clamp01(p.at.z));
+					const Sprite v = { at.x, at.y, at.z, c.x, c.y, c.z, 1.f, p.u, p.v };
+					lit[i] = v;
+				}
+				for (const U32 i : mesh[m].order)
+					out.push_back(lit[i]);
+			}
+		}
+	};
+	GunModel g_Minigun, g_Railgun;
+
+	// What a gun stands on: a plate, and a post that goes down into the roof.
+	void Stand(Builder& b, const Frame& f)
+	{
+		b.Box(f, V3(0, -0.1f, 0), V3(0.26f, 0.035f, 0.34f), Dark, 0.5f);
+		b.Box(f, V3(0, -0.14f, 0), V3(0.12f, 0.2f, 0.16f), Steel, 0.5f);
+		for (int k = 0; k < 4; ++k)
+			b.Box(f, V3(k & 1 ? 0.2f : -0.2f, -0.2f, k & 2 ? 0.27f : -0.27f), V3(0.03f, 0.12f, 0.03f), Steel, 0.4f);
 	}
 
-	void Minigun(Builder& b, const Frame& f, const float spin, const float heat)
+	void Minigun(Builder& b, const Frame& mount, const float spin, const float heat)
 	{
-		b.Box(f, V3(0, 0.03f, 0), V3(0.24f, 0.03f, 0.3f), Dark, 0.3f);
+		Stand(b, mount);
+		if (g_Minigun.Load("minigun"))
+		{
+			b.Box(mount, V3(0, 0.05f, 0), V3(0.05f, 0.06f, 0.09f), Dark, 0.5f);
+			g_Minigun.Add(b, mount, spin, 0.2f, heat, 0.f);
+			return;
+		}
+		Frame f = mount;
+		f.at = mount.Point(0, -0.05f, 0);
+		b.Box(f, V3(0, 0.05f, 0), V3(0.13f, 0.03f, 0.24f), Dark, 0.4f);
 		b.Tube(f, 0, 0.24f, -0.12f, 0.03f, 0.12f, 0.03f, 8, Dark, 0.3f);
 		b.Box(f, V3(-0.1f, 0.14f, 0), V3(0.018f, 0.12f, 0.06f), Steel, 0.5f);
 		b.Box(f, V3(0.1f, 0.14f, 0), V3(0.018f, 0.12f, 0.06f), Steel, 0.5f);
 		b.Tube(f, 0, 0.25f, -0.38f, 0.09f, 0.14f, 0.105f, 14, Dark, 0.6f);
-		b.Tube(f, 0.24f, 0.16f, -0.22f, 0.13f, 0.1f, 0.13f, 14, Olive, 0.3f);	// rounds
-		b.Box(f, V3(0.14f, 0.2f, -0.04f), V3(0.07f, 0.03f, 0.05f), Brass, 0.7f);
+		b.Tube(f, 0.17f, 0.08f, -0.34f, 0.1f, -0.06f, 0.1f, 14, Olive, 0.3f);	// rounds
+		b.Box(f, V3(0.1f, 0.17f, -0.12f), V3(0.07f, 0.03f, 0.05f), Brass, 0.7f);
 		for (int i = 0; i < 6; ++i)
 		{
 			const float t = spin + 2.f * Pi * i / 6;
@@ -162,13 +255,26 @@ namespace
 		b.Tube(f, 0, 0.25f, 0.84f, 0.088f, 0.88f, 0.088f, 14, Dark, 0.6f);
 	}
 
-	void Railgun(Builder& b, const Frame& f, const float charge)
+	void Railgun(Builder& b, const Frame& mount, const float charge)
 	{
-		for (int k = -1; k <= 1; k += 2)	// brackets into the body, on either side as it may point back
-			b.Box(f, V3(0, 0.12f, 0.3f * k - 0.15f), V3(0.24f, 0.025f, 0.04f), Dark, 0.4f);
-		b.Box(f, V3(0, 0.2f, -0.62f), V3(0.12f, 0.14f, 0.32f), Steel, 0.5f);		// capacitors
-		b.Tube(f, -0.16f, 0.2f, -0.85f, 0.05f, -0.2f, 0.05f, 10, Copper, 0.7f);
-		b.Tube(f, 0.16f, 0.2f, -0.85f, 0.05f, -0.2f, 0.05f, 10, Copper, 0.7f);
+		if (g_Railgun.Load("railgun"))
+		{
+			g_Railgun.Add(b, mount, 0.f, 0.f, 0.f, charge);
+			for (int i = 0; i < 6; ++i)		// lights on the rails and between them as it charges
+			{
+				const float z = 0.56f + 0.15f * i, lit = Clamp01(charge * 6.f - i);
+				const V3 glow = Mix(V3(0.07f, 0.035f, 0.01f), V3(6.f, 3.2f, 0.9f), lit);
+				b.Lamp(mount.Point(0, 0.435f, z), 0.025f, glow);
+				if (lit > 0.f) b.Lamp(mount.Point(0, 0.325f, z), 0.045f, glow);
+			}
+			return;
+		}
+		Stand(b, mount);
+		Frame f = mount;
+		f.at = mount.Point(0, 0.1f, 0);
+		b.Box(f, V3(0, 0.14f, -0.62f), V3(0.11f, 0.075f, 0.32f), Steel, 0.5f);		// capacitors
+		b.Tube(f, -0.15f, 0.12f, -0.85f, 0.05f, -0.2f, 0.05f, 10, Copper, 0.7f);
+		b.Tube(f, 0.15f, 0.12f, -0.85f, 0.05f, -0.2f, 0.05f, 10, Copper, 0.7f);
 		b.Box(f, V3(0, 0.3f, 0.45f), V3(0.055f, 0.03f, 1.f), Dark, 0.7f);			// the two rails
 		b.Box(f, V3(0, 0.15f, 0.45f), V3(0.055f, 0.03f, 1.f), Dark, 0.7f);
 		for (int i = 0; i < 6; ++i)
@@ -183,44 +289,27 @@ namespace
 		}
 	}
 
-	// Where the exhausts are: the tailpipes of most cars sit low, half a metre from the middle.
-	V3 Pipe(const Frame& car, const V3& size, const int side, const float behind) { return car.Point(0.45f * side, -size.y * 0.28f, -size.z - behind); }
-
-	void Flame(Builder& b, const Frame& car, const V3& size, const float time)
+	// The car's own exhausts, from its data: where they are and where they point. Cars without any get two low pipes.
+	struct Pipe { V3 at, way; };
+	int Pipes(Actors::C_VehicleActor* car, const Frame& f, const V3& size, Pipe (&pipes)[8])
 	{
-		for (int side = -1; side <= 1; side += 2)
-		{
-			const float length = 0.5f + 0.12f * sinf(time * 97.f + side) + 0.08f * sinf(time * 61.f);
-			const V3 root = Pipe(car, size, side, 0.05f), tip = Pipe(car, size, side, 0.05f + length), belly = Mix(root, tip, 0.3f);
-			const V3 hot(2.2f, 3.2f, 6.f), cool(0.15f, 0.5f, 3.2f);
-			for (int i = 0; i < 10; ++i)
+		const auto& own = car->Blur2PCExhausts().m_EmitPositions;
+		const V3 centre(car->Blur2PCBodyCentre());
+		int count = 0;
+		for (int i = 0; i < (int)own.Size() && count < 8; ++i)
+			if (own[i].m_Exists)
 			{
-				const float a = 2.f * Pi * i / 10, c = 2.f * Pi * (i + 1) / 10;
-				const V3 p = car.x * (0.065f * cosf(a)) + car.y * (0.065f * sinf(a)), q = car.x * (0.065f * cosf(c)) + car.y * (0.065f * sinf(c));
-				b.Vertex(root, hot); b.Vertex(belly + p, hot); b.Vertex(belly + q, hot);
-				b.Vertex(belly + p, hot); b.Vertex(belly + q, hot); b.Vertex(tip, cool);
+				const V3 p = V3(own[i].m_Position) - centre, d(own[i].m_Direction);
+				const Pipe pipe = { f.Point(p.x, p.y, p.z), Length(d) > 0.01f ? Unit(f.x * d.x + f.y * d.y + f.z * d.z) : f.z * -1.f };
+				pipes[count++] = pipe;
 			}
-		}
-	}
-
-	void Nitro(Builder& b, const Frame& car, const V3& size)
-	{
-		for (int side = -1; side <= 1; side += 2)
+		const bool none = count == 0;
+		for (int side = -1; none && side <= 1; side += 2)
 		{
-			Frame f = car;	// the bottles stand behind the car, leaning forward
-			f.z = Unit(car.y * 0.94f + car.z * 0.34f);
-			f.y = Unit(Cross(f.z, car.x));
-			f.at = car.Point(0.36f * side, 0.22f, -size.z - 0.06f);
-			b.Tube(f, 0, 0, -0.3f, 0.07f, -0.26f, 0.105f, 14, Blue, 0.7f);
-			b.Tube(f, 0, 0, -0.26f, 0.105f, 0.24f, 0.105f, 14, Blue, 0.8f, false);
-			b.Tube(f, 0, 0, 0.24f, 0.105f, 0.32f, 0.04f, 14, Blue, 0.8f, false);
-			b.Tube(f, 0, 0, 0.32f, 0.03f, 0.4f, 0.03f, 8, Brass, 0.8f);
-			b.Tube(f, 0, 0, 0.02f, 0.108f, 0.12f, 0.108f, 14, White, 0.4f, false);
-			b.Tube(f, 0, 0, -0.17f, 0.113f, -0.13f, 0.113f, 14, Steel, 0.7f, false);
-			b.Tube(f, 0, 0, 0.17f, 0.113f, 0.2f, 0.113f, 14, Steel, 0.7f, false);
+			const Pipe pipe = { f.Point(0.45f * side, -size.y * 0.28f, -size.z), f.z * -1.f };
+			pipes[count++] = pipe;
 		}
-		b.Box(car, V3(0, 0.02f, -size.z - 0.02f), V3(0.46f, 0.03f, 0.05f), Dark, 0.4f);
-		b.Box(car, V3(0, 0.42f, -size.z), V3(0.46f, 0.02f, 0.04f), Dark, 0.4f);
+		return count;
 	}
 
 	// ---------------------------------------------------------------- effects
@@ -309,6 +398,40 @@ namespace
 				out.push_back(s);
 			}
 		}
+		void Flat(const V3& at, const float size, const V3& colour, const float alpha)	// on the ground
+		{
+			const V3 x(size, 0, 0), z(0, 0, size);
+			Quad(at - x - z, at + x - z, at + x + z, at - x + z, colour, alpha);
+		}
+		// A bolt of lightning: each half bends aside again and again, and now and then a branch leaves it.
+		void Lightning(const V3& a, const V3& b, const float size, const float alpha, U32 seed, const int depth, const bool branch = false)
+		{
+			const auto chance = [&seed]() { seed = seed * 1664525u + 1013904223u; return (seed >> 9 & 1023) / 1023.f; };
+			V3 points[65];
+			const int count = 1 << depth;
+			points[0] = a; points[count] = b;
+			for (int step = count; step > 1; step /= 2)
+				for (int i = 0; i < count; i += step)
+				{
+					const float bend = 0.34f * Length(points[i + step] - points[i]);
+					points[i + step / 2] = Mix(points[i], points[i + step], 0.35f + 0.3f * chance()) + V3(chance() - 0.5f, 0.8f * (chance() - 0.5f), chance() - 0.5f) * bend;
+				}
+			for (int i = 0; i < count; ++i)
+			{
+				const float far_ = Length(points[i] - eye), near_ = Clamp01((far_ - 2.f) / 5.f) * alpha, thin = branch ? 0.6f : 1.f;
+				Line(points[i], points[i + 1], size * thin * Maths::Max(0.5f, 0.02f * far_), V3(0.05f, 0.4f, 1.8f), 0.3f * near_);
+				Line(points[i], points[i + 1], size * thin * Maths::Max(0.13f, 0.006f * far_), V3(0.3f, 1.6f, 5.f), 0.8f * near_);
+				Line(points[i], points[i + 1], size * thin * Maths::Max(0.035f, 0.0022f * far_), V3(6.f, 8.f, 9.f), near_);
+			}
+			if (!branch && depth > 4)
+				for (int k = 0; k < 3; ++k)
+				{
+					const int i = (int)((0.15f + 0.6f * chance()) * count);
+					const V3 way = (b - a) * (0.12f + 0.2f * chance());
+					const float reach = Length(way);
+					Lightning(points[i], points[i] + way + V3(chance() - 0.5f, chance() - 0.6f, chance() - 0.5f) * (1.2f * reach), size, 0.7f * alpha, seed, 4, true);
+				}
+		}
 		// electricity from a to b
 		void Arc(const V3& a, const V3& b, const float width, const V3& colour, const float alpha, U32 seed, const float wild)
 		{
@@ -333,15 +456,18 @@ namespace
 	{
 		const float left = 1.f - age / life, hot = expf(-age / 0.2f), warm = expf(-age / 0.6f);
 		// opens from the muzzle in short steps; one long piece would start with a hard edge
-		V3 from = gun;
-		for (int k = 1; k <= 10; ++k)
+		// and faint around the eye: the car that shot drives along it
+		const float whole = Length(end - gun);
+		float along = 0.f;
+		for (int k = 1; along < whole; ++k)
 		{
-			const V3 to = k == 10 ? end : Mix(gun, end, Maths::Min(1.f, 0.6f * k / Length(end - gun)));
-			const float open = 0.1f * k;
-			glow.Line(from, to, 0.2f + 2.f * open, V3(1.5f, 0.6f, 0.1f), warm * 0.7f * open);
-			glow.Line(from, to, 0.75f * (0.3f + 0.7f * warm) * (0.15f + 0.85f * open), V3(4.5f, 2.1f, 0.45f), warm * open);
-			glow.Line(from, to, 0.27f * (0.25f + 0.75f * warm) * (0.15f + 0.85f * open), V3(9.f, 7.f, 4.f), Maths::Max(hot, 0.8f * left) * open);
-			from = to;
+			const float next = k < 60 ? Maths::Min(whole, along + Maths::Max(0.6f, 0.045f * along)) : whole;
+			const V3 from = Mix(gun, end, along / whole), to = Mix(gun, end, next / whole);
+			const float open = Clamp01(0.1f * k), seen = open * Clamp01((Length(Mix(from, to, 0.5f) - glow.eye) - 5.f) / 16.f);
+			glow.Line(from, to, 0.2f + 2.f * open, V3(1.5f, 0.6f, 0.1f), warm * 0.7f * seen);
+			glow.Line(from, to, 0.75f * (0.3f + 0.7f * warm) * (0.15f + 0.85f * open), V3(4.5f, 2.1f, 0.45f), warm * seen);
+			glow.Line(from, to, 0.27f * (0.25f + 0.75f * warm) * (0.15f + 0.85f * open), V3(9.f, 7.f, 4.f), Maths::Max(hot, 0.8f * left) * seen);
+			along = next;
 		}
 
 		const V3 way = Unit(end - gun), side = Unit(Cross(way, V3(0.02f, 1.f, 0.01f))), up = Cross(side, way);
@@ -379,8 +505,72 @@ namespace
 				glow.Line(p, q, 0.025f + 0.001f * d, V3(1.2f, 1.6f, 3.5f), alpha);
 			}
 		}
-		glow.Dot(gun, 0.7f + 1.6f * hot, V3(5.f, 2.8f, 0.9f), hot);
+		glow.Dot(gun, 0.6f + 0.9f * hot, V3(5.f, 2.6f, 0.7f), hot * Clamp01((Length(gun - glow.eye) - 3.f) / 8.f));
 		glow.Dot(end, 1.2f + 2.6f * warm, V3(4.f, 2.2f, 0.8f), warm);
+	}
+
+	// The aeroplane: models\a10.bin beside the game if there is one (vertices with place, normal and place on
+	// the picture; triangles; the picture and its smaller copies), else a plain one.
+	struct Model
+	{
+		struct Point { V3 at, normal; float u, v; };
+		std::vector<Point> points;
+		std::vector<U32> order;
+		Display::C_Texture2D texture;
+		bool tried;
+		Model() : tried(false) {}
+		bool Ready() const { return !order.empty(); }
+		void Load()
+		{
+			if (tried)
+				return;
+			tried = true;
+			char path[MAX_PATH] = {};
+			GetModuleFileNameA(NULL, path, MAX_PATH);
+			if (char* name = strrchr(path, '\\'))
+				strcpy_s(name + 1, path + MAX_PATH - name - 1, "models\\a10.bin");
+			FILE* file = fopen(path, "rb");
+			U32 head[6];
+			if (file && fread(head, 4, 6, file) == 6 && head[0] == 0x4d535241 && head[1] < 200000 && head[2] < 600000 && head[3] - 1 < 4096 && head[4] - 1 < 4096 && head[5] - 1 < 12)
+			{
+				points.resize(head[1]);
+				order.resize(head[2]);
+				bool good = fread(&points[0], sizeof(Point), head[1], file) == head[1] && fread(&order[0], 4, head[2], file) == head[2]
+					&& *std::max_element(order.begin(), order.end()) < head[1] && Display::Device()->CreateTexture2D(head[3], head[4], head[5], 0, Display::E_Format_A8R8G8B8, &texture);
+				for (U32 level = 0; good && level < head[5]; ++level)
+				{
+					const U32 w = Maths::Max(head[3] >> level, 1u), h = Maths::Max(head[4] >> level, 1u);
+					Display::C_LockedRect rect = texture.LockRect2D(level);
+					for (U32 y = 0; good && y < h; ++y)
+						good = rect.GetBits() && fread((U8*)rect.GetBits() + y * rect.GetPitch(), 4, w, file) == w;
+					texture.UnlockRect2D(level);
+				}
+				if (!good)
+					order.clear();
+			}
+			if (file)
+				fclose(file);
+		}
+	};
+	Model g_Plane;
+
+	// the air between: far things take the sky's colour
+	float Haze(const float distance) { return 0.75f * (1.f - expf(-distance / 900.f)); }
+
+	void PlainPlane(Builder& b, const Frame& f)
+	{
+		const V3 grey(0.3f, 0.31f, 0.33f);
+		b.Tube(f, 0, 0, -7.f, 0.35f, 5.f, 0.75f, 14, grey, 0.2f);
+		b.Tube(f, 0, 0, 5.f, 0.75f, 8.f, 0.25f, 14, grey, 0.2f);
+		b.Tube(f, 0, -0.35f, 7.f, 0.14f, 8.3f, 0.14f, 8, Dark, 0.4f);
+		b.Box(f, V3(0, 0.8f, 4.6f), V3(0.4f, 0.35f, 1.2f), Dark, 1.f);
+		b.Box(f, V3(0, -0.25f, 0.6f), V3(8.7f, 0.12f, 1.2f), grey, 0.2f);
+		b.Box(f, V3(0, 0.3f, -6.8f), V3(2.9f, 0.07f, 0.8f), grey, 0.2f);
+		for (int side = -1; side <= 1; side += 2)
+		{
+			b.Tube(f, 1.55f * side, 1.15f, -4.f, 0.5f, -1.f, 0.72f, 14, grey, 0.3f);
+			b.Box(f, V3(2.9f * side, 1.2f, -6.9f), V3(0.07f, 1.25f, 0.8f), grey, 0.2f);
+		}
 	}
 
 	void Bind(const Display::E_BlendMode blend, const bool writeDepth)
@@ -446,6 +636,37 @@ void C_FreedomMod::RenderSolid(const Light& light)
 		Missile(b, f, Clamp01((t.age - 0.08f) / 0.12f));
 	}
 
+	g_Plane.Load();
+	static std::vector<Sprite> skin;
+	skin.clear();
+	g_Minigun.out.clear();
+	g_Railgun.out.clear();
+	for (const Strike& strike : m_Strikes)
+	{
+		if (!strike.marked)
+			continue;
+		const Frame f = Plane(strike, strike.age - (1.f - between) / 60.f);
+		const float distance = Length(f.at - b.eye), haze = Haze(distance);
+		if (distance > 1500.f)
+			continue;
+		if (!g_Plane.Ready())
+		{
+			PlainPlane(b, f);
+			continue;
+		}
+		static std::vector<Sprite> lit;
+		lit.resize(g_Plane.points.size());
+		for (size_t i = 0; i < lit.size(); ++i)
+		{
+			const Model::Point& p = g_Plane.points[i];
+			const V3 at = f.Point(p.at.x, p.at.y, p.at.z), c = Mix(b.Shade(at, f.x * p.normal.x + f.y * p.normal.y + f.z * p.normal.z, V3(1.5f, 1.5f, 1.5f), 0.12f) + b.sky * 0.9f, b.sky * 1.6f, haze);
+			const Sprite v = { at.x, at.y, at.z, c.x, c.y, c.z, 1.f, p.u, p.v };
+			lit[i] = v;
+		}
+		for (const U32 i : g_Plane.order)
+			skin.push_back(lit[i]);
+	}
+
 	for (int i = 0; i < (int)m_Cars.size(); ++i)
 	{
 		Actors::C_VehicleLogicActor* logic = layer->GetLogicVehicleActor(i);
@@ -463,18 +684,15 @@ void C_FreedomMod::RenderSolid(const Light& light)
 		for (const Rail& r : m_Rails) if (r.vehicle == i) rail = &r;
 		// the weapon in use, else the one that is ready
 		const VehiclePickupInfo& store = logic->GetPickupInfo();
-		bool nitro = m_Cars[i].nitro > 0.f;
-		for (int p = 0; p < store.mPickupStore.Size(); ++p)
-			nitro = nitro || store.mPickupStore[p].mType == E_PICKUP_TYPE_NITROUS;
 		const E_PICKUP_TYPE ready = store.mPickupStoreIndex >= 0 && store.mPickupStoreIndex < store.mPickupStore.Size() ? store.mPickupStore[store.mPickupStoreIndex].mType : E_PICKUP_TYPE_NONE;
 		if (gun)
-			Minigun(b, Mount(f, size, 1.f, gun->backwards), m_Time * 38.f, Clamp01(gun->rounds / 45.f));
+			Minigun(b, GunMount(f, Roof(i), gun->backwards), m_Time * 38.f, Clamp01(gun->rounds / 45.f));
 		else if (rail)
-			Railgun(b, RailMount(f, size, rail->backwards), rail->fired ? 0.f : 1.f - rail->charge / RailCharge());
+			Railgun(b, RailMount(f, Roof(i), rail->backwards), rail->fired ? 0.f : 1.f - rail->charge / RailCharge());
 		else if (ready == E_PICKUP_TYPE_BLINDFIRE)
-			Minigun(b, Mount(f, size, 1.f, false), 0.f, 0.f);
+			Minigun(b, GunMount(f, Roof(i), false), 0.f, 0.f);
 		else if (ready == E_PICKUP_TYPE_BOMB)
-			Railgun(b, RailMount(f, size, false), 0.f);
+			Railgun(b, RailMount(f, Roof(i), false), 0.f);
 		// the missile waits in the boot; on a truck it lies on the bed
 		const CarState& state = m_Cars[i];
 		const float out = state.openBefore + (state.open - state.openBefore) * between;
@@ -484,12 +702,8 @@ void C_FreedomMod::RenderSolid(const Light& light)
 			const float back = Dot(cradle.at - f.at, f.z);
 			Launcher(b, cradle, f.Point(0.f, Deck(i) - 0.2f, back));
 		}
-		if (nitro)
-			Nitro(b, f, size);
-		if (m_Cars[i].nitro > 0.f)
-			Flame(b, f, size, m_Time);
 	}
-	if (b.out.empty())
+	if (b.out.empty() && skin.empty() && g_Minigun.out.empty() && g_Railgun.out.empty())
 		return;
 	Display::Device()->InvalidateState();
 	Display::BasicRender()->BindColoured3D();
@@ -503,13 +717,59 @@ void C_FreedomMod::RenderSolid(const Light& light)
 	sharp.m_StencilFail = sharp.m_StencilDepthFail = Display::E_StencilOp_Keep;
 	sharp.m_StencilDepthPass = Display::E_StencilOp_Replace;
 	Display::Device()->SetStencilState(sharp);
-	Draw(b.out, Display::E_BasicRenderVertexShader_Coloured3D);
+	if (!b.out.empty())
+		Draw(b.out, Display::E_BasicRenderVertexShader_Coloured3D);
+	const auto textured = [&](const std::vector<Sprite>& all, Display::C_Texture2D& picture)
+	{
+		if (all.empty())
+			return;
+		Display::BasicRender()->BindTextured3D(&picture, Display::E_TextureAddress_Clamp);
+		Bind(Display::E_BlendMode_Solid, true);
+		Display::Device()->SetStencilState(sharp);
+		Draw(all, Display::E_BasicRenderVertexShader_Textured3D);
+	};
+	textured(skin, g_Plane.texture);
+	textured(g_Minigun.out, g_Minigun.texture);
+	textured(g_Railgun.out, g_Railgun.texture);
+	Display::Device()->InvalidateState();
+	Display::Device()->DefaultStates();
+}
+
+// An EMP close by turns the whole picture blue for a moment.
+void C_FreedomMod::RenderFlash()
+{
+	float blue = 0.f;
+	for (const Emp& emp : m_Emps)
+	{
+		const float left = 1.f - emp.age / EmpSeconds(), near_ = Clamp01(1.3f - Length(Body(emp.vehicle).at - m_Eye) / (2.2f * emp.radius));
+		blue = Maths::Max(blue, left * left * near_ * (0.85f + 0.15f * sinf(m_Time * 47.f)));
+	}
+	if (!Active() || blue < 0.01f)
+		return;
+	static std::vector<Solid> out;
+	out.clear();
+	for (const V3& p : { V3(-1, -1, 0), V3(1, -1, 0), V3(1, 1, 0), V3(-1, -1, 0), V3(1, 1, 0), V3(-1, 1, 0) })
+	{
+		const Solid s = { p.x, p.y, 0.5f, 0.f, 0.3f, 0.95f, 0.42f * blue };
+		out.push_back(s);
+	}
+	static const float identity[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
+	Display::Device()->InvalidateState();
+	Display::Device()->DefaultStates();
+	Display::BasicRender()->BindColoured3D();
+	Display::Device()->SetVertexShaderConstantF(CV_DISPLAY_VIEWPROJ_MATRIX, identity, 4);
+	Display::Device()->SetBlendMode(Display::E_BlendMode_Alpha);
+	Display::Device()->SetCullMode(Display::E_CullMode_None);
+	Display::Device()->SetDepthEnable(Display::E_Bool_False);
+	Draw(out, Display::E_BasicRenderVertexShader_Coloured3D);
+	Display::Device()->SetVertexShaderConstantF(CV_DISPLAY_VIEWPROJ_MATRIX, (const F32*)&Display::Device()->GetView()->GetViewSettings3D().GetViewProjMatrix(), 4);
 	Display::Device()->InvalidateState();
 	Display::Device()->DefaultStates();
 }
 
 void C_FreedomMod::RenderLock()
 {
+	RenderFlash();
 	if (!Active() || m_LockTarget < 0 || m_LockTarget >= (int)m_Cars.size())
 		return;
 	C_RaceLogicLayer* layer = C_GameApp::GetInstance()->GetRaceBookLayer()->GetRaceLogicLayer();
@@ -629,9 +889,9 @@ void C_FreedomMod::RenderEffects(const Maths::HVec3& eye)
 	C_RaceLogicLayer* layer = C_GameApp::GetInstance()->GetRaceBookLayer()->GetRaceLogicLayer();
 	if (!layer || layer->GetNumVehicles() != (int)m_Cars.size() || !Textures())
 		return;
-	static Painter smoke, glow;
-	smoke.out.clear(); glow.out.clear();
-	smoke.eye = glow.eye = V3(eye);
+	static Painter smoke, glow, wisps, tiles;
+	smoke.out.clear(); glow.out.clear(); wisps.out.clear(); tiles.out.clear();
+	smoke.eye = glow.eye = wisps.eye = tiles.eye = V3(eye);
 	const float back = (1.f - WorldRender::Blur2PCInterpRenderAlpha()) / 60.f;
 	const U32 flicker = (U32)(m_Time * 25.f);
 
@@ -648,7 +908,7 @@ void C_FreedomMod::RenderEffects(const Maths::HVec3& eye)
 		if (p.rise < 0.f)	// a spark draws a streak
 			glow.Line(at, at - p.speed * 0.03f, size, p.colour, p.alpha * (1.f - t));
 		else
-			glow.Dot(at, size, p.colour, p.alpha * (1.f - t));
+			glow.Dot(at, size, p.colour, p.alpha * (1.f - t) * (size > 0.9f ? Clamp01((distance - 1.3f * size - 2.f) / 14.f) : 1.f));	// fire in the driver's face would blind
 	}
 	std::sort(order.begin(), order.end());
 	for (const auto& o : order)
@@ -679,6 +939,148 @@ void C_FreedomMod::RenderEffects(const Maths::HVec3& eye)
 				glow.Arc(Mix(beam.from, beam.to, (float)s / pieces), Mix(beam.from, beam.to, (float)(s + 1) / pieces), 0.022f, beam.colour * 1.6f, left, flicker * 77u + s * 131u + strand * 977u + (U32)i, Maths::Min(0.8f, length * 0.12f));
 	}
 
+	for (const Tracer& tracer : m_Tracers)	// a thin spark that fades to nothing at both ends
+	{
+		const V3 way = tracer.to - tracer.from;
+		const float length = Maths::Max(Length(way), 0.1f), head = (tracer.age - back) * TracerSpeed(), tail = head - 4.5f;
+		if (head <= 0.f || tail >= length)
+			continue;
+		const auto place = [&](const float along) { return tracer.from + way * (Maths::Clamp(along, 0.f, length) / length); };
+		const V3 a = place(tail), b = place(head - 0.7f), c = place(head);
+		const float distance = Length(b - glow.eye);
+		const auto streak = [&](const float width, const V3& colour, const float alpha)
+		{
+			const V3 side = Unit(Cross(way, glow.eye - b)) * width;
+			const Sprite ends[] = { { a.x, a.y, a.z, colour.x, colour.y, colour.z, 0.f, 0.5f, 0.5f }, { b.x - side.x, b.y - side.y, b.z - side.z, colour.x, colour.y, colour.z, alpha, 0.f, 0.5f },
+				{ b.x + side.x, b.y + side.y, b.z + side.z, colour.x, colour.y, colour.z, alpha, 1.f, 0.5f }, { c.x, c.y, c.z, colour.x, colour.y, colour.z, 0.f, 0.5f, 0.5f }, { b.x, b.y, b.z, colour.x, colour.y, colour.z, alpha, 0.5f, 0.5f } };
+			for (const int k : { 0, 1, 4, 0, 4, 2, 3, 1, 4, 3, 4, 2 })
+				glow.out.push_back(ends[k]);
+		};
+		streak(Maths::Max(0.12f, 0.006f * distance), V3(4.f, 0.9f, 0.08f), 0.6f);	// never thinner than can be seen
+		streak(Maths::Max(0.044f, 0.0026f * distance), V3(9.f, 4.2f, 1.f), 1.f);
+	}
+
+	for (const Strike& strike : m_Strikes)
+	{
+		if (!strike.marked)
+			continue;
+		const float now = strike.age - back, lands = StrikeLands(), sweep = StrikeSweep(), flight = 0.5f;
+		const V3 side = Cross(V3(0, 1, 0), strike.way);
+		// red arrow heads, upright and facing who comes along the road, pointing across it to the side the strip
+		// runs to, until the rounds have passed. A wave as in a stadium: all stay low but where the one crest is;
+		// it runs from the start of the strip to its end, each arrow rises and sinks as a whole, and then again.
+		const float shown = Clamp01((now - StrikeMarks()) / 0.25f);
+		for (const V3& at : strike.arrows)
+		{
+			const float along = Dot(at - strike.ground[0], strike.way);
+			if (now > lands + sweep * Clamp01(along / Length(strike.ground.back() - strike.ground[0])))
+				continue;
+			const float length = Length(strike.ground.back() - strike.ground[0]), reach = 15.f;
+			const float crestAt = fmodf((now - StrikeMarks()) * 100.f, length + 2.f * reach) - reach, off = Clamp01(fabsf(along - crestAt) / reach);
+			const float crest = 0.5f + 0.5f * cosf(Pi * off);
+			const float alpha = shown * (0.5f + 0.5f * crest) * Clamp01((Length(at - glow.eye) - 7.f) / 8.f);
+			// a broad chevron: two slanted bands of the same width that meet in the tip
+			const V3 back_ = at + V3(0, 1.4f + 2.8f * crest, 0) - strike.across, high(0, 1.3f, 0), band = strike.across * 0.96f, lean = strike.across * 0.98f;
+			const V3 notch = back_ + lean, tip = notch + band, top = back_ + high, low = back_ - high;
+			for (const V3& p : { top, top + band, tip, top, tip, notch, low, notch, tip, low, tip, low + band })
+			{
+				const Sprite v = { p.x, p.y, p.z, 6.f, 0.06f, 0.03f, alpha, 0.5f, 0.5f };	// the glow's full middle
+				glow.out.push_back(v);
+			}
+		}
+		// the gun, and rounds on their way
+		const float firing = now - (lands - flight);
+		if (firing > 0.f && firing < sweep)
+		{
+			const Frame plane = Plane(strike, now);
+			glow.Dot(plane.Point(0, -0.9f, 9.2f), 1.6f + 0.9f * sinf(now * 251.f), V3(7.f, 4.6f, 1.8f), 1.f);
+			glow.Dot(plane.Point(0, -0.9f, 11.f), 1.f, V3(6.f, 3.f, 0.9f), 0.8f);
+		}
+		for (int k = 0; k < 36; ++k)
+		{
+			const float left = sweep * k / 36.f, t = (now - (lands - flight) - left) / flight;
+			if (t <= 0.f || t >= 1.f)
+				continue;
+			const V3 from = Plane(strike, lands - flight + left).Point(0, -0.9f, 8.5f), to = StrikePoint(strike, k / 36.f) + side * (4.5f * sinf(k * 2.4f));
+			const float far_ = 0.05f + 0.0012f * Length(Mix(from, to, t) - glow.eye);	// still seen from afar
+			glow.Line(Mix(from, to, Maths::Max(0.f, t - 0.045f)), Mix(from, to, t), 3.f * far_, V3(3.f, 1.f, 0.25f), 0.5f);
+			glow.Line(Mix(from, to, Maths::Max(0.f, t - 0.045f)), Mix(from, to, t), far_, V3(7.f, 4.f, 1.6f), 1.f);
+		}
+	}
+
+	// the pickups on the track: glass tiles with our icons, in the colours the slots have
+	for (const OnTrack& p : m_OnTrack)
+	{
+		const float distance = Length(p.at - tiles.eye);
+		if (distance > 400.f)
+			continue;
+		FreedomModIcons::E_Icon icon = FreedomModIcons::Icon_Shield;
+		V3 colour(0.9f, 0.95f, 1.f);
+		switch (p.type)
+		{
+		case E_PICKUP_TYPE_SHUNT:		icon = FreedomModIcons::Icon_Missile; colour = V3(1.f, 0.12f, 0.08f); break;
+		case E_PICKUP_TYPE_BOMB:		icon = FreedomModIcons::Icon_Railgun; colour = V3(1.f, 0.5f, 0.08f); break;
+		case E_PICKUP_TYPE_SHOCK:		icon = FreedomModIcons::Icon_Airstrike; colour = V3(0.2f, 0.5f, 1.f); break;
+		case E_PICKUP_TYPE_BARGE:		icon = FreedomModIcons::Icon_Emp; colour = V3(0.5f, 0.3f, 1.f); break;
+		case E_PICKUP_TYPE_BLINDFIRE:	icon = FreedomModIcons::Icon_Minigun; colour = V3(1.f, 0.2f, 0.75f); break;
+		case E_PICKUP_TYPE_NITROUS:		icon = FreedomModIcons::Icon_Nitro; colour = V3(0.15f, 1.f, 0.3f); break;
+		default: break;
+		}
+		const V3 way = tiles.eye - p.at, side = Unit(Cross(V3(0, 1, 0), Unit(V3(way.x, 0.f, way.z)))) * -1.3f, up(0, 0.975f, 0);
+		const V3 at = p.at + V3(0, 1.f + 0.08f * sinf(m_Time * 2.2f + p.at.x), 0);
+		const float v0 = FreedomModIcons::Row(icon) * 96.f / 1024.f, v1 = v0 + 96.f / 1024.f, alpha = (p.faint ? 0.3f : 1.f) * Clamp01((distance - 2.f) / 4.f);
+		const V3 corners[] = { at - side + up, at + side + up, at + side - up, at - side + up, at + side - up, at - side - up };
+		const float u[] = { 0, 1, 1, 0, 1, 0 }, v[] = { v0, v0, v1, v0, v1, v1 };
+		for (int i = 0; i < 6; ++i)
+		{
+			const Sprite s = { corners[i].x, corners[i].y, corners[i].z, 2.6f * colour.x + 0.25f, 2.6f * colour.y + 0.25f, 2.6f * colour.z + 0.25f, alpha, u[i], v[i] };
+			tiles.out.push_back(s);
+		}
+		glow.Dot(at, 1.5f, colour, 0.16f * alpha);
+	}
+
+	// EMP. A cloud of light about the middle of the car, and bolts from there
+	const auto cloud = [&](const int vehicle) { return Pose(layer->GetLogicVehicleActor(vehicle)->GetGraphicalActor(vehicle)).at; };
+	for (const Emp& emp : m_Emps)
+	{
+		const V3 middle = cloud(emp.vehicle), size(layer->GetLogicVehicleActor(emp.vehicle)->GetGraphicalActor(emp.vehicle)->GetExtents());
+		const V3 at = middle + Unit(glow.eye - middle) * Maths::Min(size.z + 0.4f, 0.6f * Length(glow.eye - middle));	// in front of the car as it is seen, or its body would hide it
+		const float t = Clamp01((emp.age - back) / EmpSeconds()), left = (1.f - t) * (1.f - t), flare = left * (0.75f + 0.25f * sinf(m_Time * 61.f)), away = Clamp01((Length(at - glow.eye) - 0.8f) / 3.f);
+		glow.Dot(at, 9.f + 5.f * t, V3(0.01f, 0.22f, 0.9f), 0.3f * flare);		// lights the air
+		glow.Flat(middle - V3(0, size.y - 0.12f, 0), emp.radius * (0.5f + 0.5f * sqrtf(t)), V3(0.05f, 0.5f, 2.f), 0.8f * left);	// and the road
+		glow.Dot(at, 0.45f, V3(1.5f, 4.5f, 7.f), 0.8f * flare * away);
+		for (int k = 0; k < 11; ++k)	// wisps
+		{
+			const float a = k * 2.4f, h = sinf(k * 1.7f), out = (0.3f + 1.5f * sqrtf(t)) * (0.5f + 0.5f * fabsf(sinf(k * 3.1f)));
+			wisps.Dot(at + V3(cosf(a) * out, 0.55f * h * out, sinf(a) * out), 0.4f + 0.7f * t + 0.3f * fabsf(h), k % 3 ? V3(0.02f, 0.5f, 1.5f) : V3(0.15f, 1.3f, 2.2f), 0.55f * left * away, k * 1.3f + t * 2.f);
+		}
+	}
+	for (const Bolt& bolt : m_Bolts)
+	{
+		const float left = 1.f - Clamp01((bolt.age - back) / bolt.life);
+		Actors::C_VehicleActor* source = layer->GetLogicVehicleActor(bolt.from)->GetGraphicalActor(bolt.from);
+		if (bolt.size < 0.f)	// over a car's body
+		{
+			const Frame f = Pose(source);
+			const V3 size(source->GetExtents());
+			if (Length(f.at - glow.eye) > DrawDistance)
+				continue;
+			const auto skin = [&](const V3& p) { const float m = Maths::Max(Maths::Max(fabsf(p.x), fabsf(p.y)), Maths::Max(fabsf(p.z), 0.1f)); return f.Point(p.x / m * size.x, p.y / m * size.y * 0.8f, p.z / m * size.z); };
+			glow.Lightning(skin(bolt.to), skin(V3(bolt.to.z, fabsf(bolt.to.x), -bolt.to.y + 0.3f)), 0.5f, left, bolt.seed + (U32)(bolt.age * 30.f), 4);
+			continue;
+		}
+		const V3 from = cloud(bolt.from), to = bolt.car >= 0 ? Pose(layer->GetLogicVehicleActor(bolt.car)->GetGraphicalActor(bolt.car)).Point(0, 0.5f, 0) : bolt.to;
+		// it stands for a moment, jumping to a new way now and then
+		glow.Lightning(from, to, bolt.size, left * left * (0.7f + 0.3f * sinf(bolt.age * 190.f)), bolt.seed + (U32)(bolt.age * 14.f) * 7919u, 6);
+		glow.Dot(to, 0.9f * bolt.size, V3(0.4f, 1.8f, 5.f), left);
+		if (bolt.car < 0 && to.y < from.y)	// runs along the ground where it strikes
+			for (int k = 0; k < 2; ++k)
+			{
+				const float a = bolt.seed * 0.7f + k * 2.6f;
+				glow.Lightning(to + V3(0, 0.08f, 0), to + V3(cosf(a) * 2.6f, 0.12f, sinf(a) * 2.6f), 0.45f, left, bolt.seed * 31u + k + (U32)(bolt.age * 20.f), 4);
+			}
+	}
+
 	for (const Ring& ring : m_Rings)
 	{
 		const float t = ring.age / ring.life, grown = 1.f - (1.f - t) * (1.f - t), radius = ring.radius * grown, left = 1.f - t;
@@ -688,17 +1090,6 @@ void C_FreedomMod::RenderEffects(const Maths::HVec3& eye)
 			const float a0 = 2.f * Pi * s / sides, a1 = 2.f * Pi * (s + 1) / sides;
 			const V3 d0(cosf(a0), 0, sinf(a0)), d1(cosf(a1), 0, sinf(a1)), up(0, 0.25f, 0);
 			glow.Line(ring.at + d0 * radius + up, ring.at + d1 * radius + up, 0.3f + radius * 0.03f, ring.colour, left * left);
-			if (ring.vehicle >= 0)	// EMP: a dome of it, and arcs along the ground
-			{
-				for (int level = 1; level < 4; ++level)
-				{
-					const float h = level * Pi / 8.f, r = radius * cosf(h);
-					const V3 lift(0, radius * sinf(h) * 0.6f, 0);
-					glow.Line(ring.at + d0 * r + lift, ring.at + d1 * r + lift, radius * 0.08f, ring.colour * 0.14f, left);
-				}
-				if (s % 4 == 0)
-					glow.Arc(ring.at + d0 * (radius * 0.35f) + up, ring.at + d0 * radius + up, 0.035f, V3(0.9f, 1.8f, 4.f), left, flicker * 31u + s * 7u, radius * 0.22f);
-			}
 		}
 	}
 
@@ -712,22 +1103,33 @@ void C_FreedomMod::RenderEffects(const Maths::HVec3& eye)
 		if (Length(f.at - glow.eye) > DrawDistance)
 			continue;
 		const V3 size(car->GetExtents());
-		if (m_Cars[i].nitro > 0.f)	// flames from the two pipes
-			for (int side = -1; side <= 1; side += 2)
-				for (int k = 0; k < 7; ++k)
+		if (m_Cars[i].nitro > 0.f)	// blue flames out of the exhausts
+		{
+			Pipe pipes[8];
+			const int count = Pipes(car, f, size, pipes);
+			const float fade = Clamp01(m_Cars[i].nitro / 0.25f);
+			for (int k = 0; k < count; ++k)
+			{
+				const float shake = 0.88f + 0.08f * sinf(m_Time * 97.f + k * 2.f) + 0.05f * sinf(m_Time * 61.f + k), length = 1.15f * shake * fade;
+				for (int n = 0; n < 12; ++n)
 				{
-					const float shake = 0.8f + 0.2f * sinf(m_Time * 97.f + k * 2.f + side), way = k / 6.f;
-					const V3 at = Pipe(f, size, side, 0.1f + way * 0.9f * shake);
-					glow.Dot(at, (0.24f - 0.12f * way) * shake, Mix(V3(1.1f, 1.7f, 4.5f), V3(2.6f, 0.9f, 0.25f), way), 0.9f - 0.5f * way);
+					const float way = n / 11.f;
+					const V3 at = pipes[k].at + pipes[k].way * (0.03f + length * way);
+					glow.Dot(at, (0.17f - 0.13f * way) * shake, Mix(V3(0.02f, 0.5f, 3.f), V3(0.02f, 0.15f, 2.f), way), 0.55f * (1.f - 0.6f * way));
+					if (n < 6)	// the hot inside
+						glow.Dot(at, (0.07f - 0.008f * n) * shake, V3(0.25f, 1.5f, 4.5f), 0.55f * (1.f - way));
 				}
+				glow.Dot(pipes[k].at, 0.55f * shake, V3(0.01f, 0.12f, 0.9f), 0.5f * fade);	// its light on the bumper
+			}
+		}
 		for (const Rail& rail : m_Rails)
 			if (rail.vehicle == i && !rail.fired)
 			{
-				const Frame m = RailMount(f, size, rail.backwards);
+				const Frame m = RailMount(f, Roof(i), rail.backwards);
 				const float charge = 1.f - rail.charge / RailCharge();
 				glow.Dot(RailMuzzle(m), 0.1f + 0.35f * charge, V3(3.6f, 1.9f, 0.5f), charge);
 				for (int k = 0; k < 3; ++k)
-					glow.Arc(m.Point(0, 0.16f, 0.4f * k), m.Point(0, 0.3f, 0.4f * k + 0.45f), 0.012f, V3(4.5f, 2.6f, 0.9f), charge, flicker * 13u + k, 0.25f);
+					glow.Arc(m.Point(0, 0.3f, 0.45f + 0.3f * k), m.Point(0, 0.44f, 0.45f + 0.3f * k + 0.4f), 0.012f, V3(4.5f, 2.6f, 0.9f), charge, flicker * 13u + k, 0.25f);
 			}
 		if (logic->mShieldTime > 0.f)	// EMP shield: a field that shows at its edge, with arcs running over it
 		{
@@ -757,7 +1159,7 @@ void C_FreedomMod::RenderEffects(const Maths::HVec3& eye)
 
 	// The alpha pass often draws into a smaller target that is laid over the picture later as
 	// colour + picture * alpha, so alpha here is what still shows through.
-	if (smoke.out.empty() && glow.out.empty())
+	if (smoke.out.empty() && glow.out.empty() && wisps.out.empty() && tiles.out.empty())
 		return;
 	Display::Device()->InvalidateState();
 	Display::Device()->DefaultStates();
@@ -771,7 +1173,43 @@ void C_FreedomMod::RenderEffects(const Maths::HVec3& eye)
 	Display::BasicRender()->BindTextured3D(&g_Dot, Display::E_TextureAddress_Clamp);
 	Bind(Display::E_BlendMode_AlphaAdditive, false);
 	Display::Device()->SetBlend(Display::E_Blend_SrcAlpha, Display::E_Blend_One, Display::E_BlendOp_Add, Display::E_Blend_Zero, Display::E_Blend_One, Display::E_BlendOp_Add);
-	Draw(glow.out, Display::E_BasicRenderVertexShader_Textured3D);
+	if (!glow.out.empty())
+		Draw(glow.out, Display::E_BasicRenderVertexShader_Textured3D);
+	static Display::C_Texture2D strip;
+	if (!tiles.out.empty() && !strip.IsCreated())
+	{
+		const std::vector<U32>& picture = FreedomModIcons::Strip();
+		if (Display::Device()->CreateTexture2D(128, 1024, 4, 0, Display::E_Format_A8R8G8B8, &strip))
+			for (U32 level = 0; level < 4; ++level)
+			{
+				Display::C_LockedRect rect = strip.LockRect2D(level);
+				for (U32 y = 0; rect.GetBits() && y < 1024u >> level; ++y)
+					for (U32 x = 0; x < 128u >> level; ++x)
+					{
+						U32 sum = 0;
+						const U32 n = 1u << level;
+						for (U32 k = 0; k < n * n; ++k)
+							sum += picture[((y << level) + k / n) * 128 + (x << level) + k % n] >> 8 & 255;
+						const U32 grey = (U32)(255.f * powf(sum / (255.f * n * n), 1.6f));	// towards linear light
+						((U32*)((U8*)rect.GetBits() + y * rect.GetPitch()))[x] = 0xff000000 | grey << 16 | grey << 8 | grey;
+					}
+				strip.UnlockRect2D(level);
+			}
+	}
+	if (!tiles.out.empty() && strip.IsCreated())
+	{
+		Display::BasicRender()->BindTextured3D(&strip, Display::E_TextureAddress_Clamp);
+		Bind(Display::E_BlendMode_AlphaAdditive, false);
+		Display::Device()->SetBlend(Display::E_Blend_SrcAlpha, Display::E_Blend_One, Display::E_BlendOp_Add, Display::E_Blend_Zero, Display::E_Blend_One, Display::E_BlendOp_Add);
+		Draw(tiles.out, Display::E_BasicRenderVertexShader_Textured3D);
+	}
+	if (!wisps.out.empty())		// the ragged cloud, as light
+	{
+		Display::BasicRender()->BindTextured3D(&g_Puff, Display::E_TextureAddress_Clamp);
+		Bind(Display::E_BlendMode_AlphaAdditive, false);
+		Display::Device()->SetBlend(Display::E_Blend_SrcAlpha, Display::E_Blend_One, Display::E_BlendOp_Add, Display::E_Blend_Zero, Display::E_Blend_One, Display::E_BlendOp_Add);
+		Draw(wisps.out, Display::E_BasicRenderVertexShader_Textured3D);
+	}
 	Display::Device()->InvalidateState();
 	Display::Device()->DefaultStates();
 }

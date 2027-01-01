@@ -141,6 +141,7 @@ private:
 		void					DestroyAll();
 		void					Reload();
 		const WCHAR*			FindText(XtU32 id);
+		const WCHAR*			Blur2PCFindOriginal(XtU32 id);	// [Blur2PC]
 		XtU32					FindId(const char* name);
 		const char*				FindName( XtU32 id );
 		const bool				TableValid()				{ return m_TableValid; }

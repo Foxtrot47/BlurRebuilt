@@ -9,6 +9,7 @@
 #include <Game/Game.h>
 #include <GameLogic/FreedomMod/FreedomModCommon.h>
 #include <GameLogic/FreedomMod/FreedomModSound.h>
+#include <GameLogic/Layers/AmaxWorldLayer.h>
 #include <GameLogic/MultiplayerUtilities.h>
 #include <GameLogic/Pickups/PickupsManager.h>
 #include <GameLogic/Pickups/PickupProjectileBase.h>
@@ -122,6 +123,15 @@ bool C_FreedomMod::CanFire(const int vehicle, const E_PICKUP_TYPE type, const bo
 	// a computer driver does not waste the railgun
 	if (type == E_PICKUP_TYPE_BOMB && Active() && !Car(vehicle)->IsFocusVehicle())
 		return RailLine(vehicle) == (backwards ? -1 : 1);
+	if (type == E_PICKUP_TYPE_BLINDFIRE && Active() && !Car(vehicle)->IsFocusVehicle())	// nor the minigun
+		return Aim(vehicle, backwards, 90.f, 3.5f) != -1;
+	if (type == E_PICKUP_TYPE_SHOCK && Active())	// and computer drivers take turns with their airstrikes
+	{
+		for (const Strike& strike : m_Strikes)
+			if (!Car(vehicle)->IsFocusVehicle() && strike.age < StrikeClear())
+				return false;
+		return StrikeTarget(vehicle) != -1;
+	}
 	if (type != E_PICKUP_TYPE_SHUNT || !Active())
 		return true;
 	m_Cars.resize(Layer()->GetNumVehicles());
@@ -172,6 +182,31 @@ float C_FreedomMod::Deck(const int vehicle)	// height of the car's tail over the
 			top = Maths::Max(top, p.y);
 	}
 	return car.deck = shape.Size() > 0 ? top : 0.1f * size.y;
+}
+
+float C_FreedomMod::Roof(const int vehicle)	// height of its middle over the middle of the body
+{
+	m_Cars.resize(Layer()->GetNumVehicles());
+	CarState& car = m_Cars[vehicle];
+	if (car.roof > -100.f)
+		return car.roof;
+	// what a ray from above meets of the car's own collision shape
+	const Frame body = Body(vehicle);
+	const float box = Car(vehicle)->GetExtents().Y(), above = box + 1.f;
+	Actors::RaceLogicCore* core = C_GameApp::GetInstance()->GetRaceBookLayer()->GetAmaxWorldLayer()->GetRaceLogicCore();
+	Collision::C_CollisionFilter filter(0xffffffff, 0xffffffff, 0, 0, 0, 0xffffffff, PolyFlags::kbVehicle);
+	alignas(16) U8 memory[1024 * sizeof(void*)];
+	SharedPhysics::C_SafeStack<true> stack(memory, 1024);
+	Collision::C_Ray ray;
+	ray.InitialiseRay(body.Point(0, above, 0).H(), body.at.H(), &filter);
+	core->GetPhysicsScene()->DoRayTrace(ray, stack);
+	const float found = ray.m_result.Hit() ? Dot(V3(ray.m_result.HitPoint()) - body.at, body.y) : -1.f;
+	car.roof = found > 0.2f * box ? Maths::Min(found, box) : box;
+#ifndef CFG_GOLD
+	if (getenv("BLUR_FREEDOM_TEST"))
+		Blur2PCAutomation::LogF("Freedom Mod: roof of car %d at %.2f, box %.2f", vehicle, found, box);
+#endif
+	return car.roof;
 }
 
 // The launch tube: it lies across the car, comes out on the side the target is on, clear of the lid, and turns up and towards the target.
@@ -454,6 +489,14 @@ void C_FreedomMod::Sounds(const float dt)
 		if (t.firer != m_Player && pickup->GetClassType() == E_PickupClass_ShuntProjectile && ((C_PickupProjectile*)pickup)->Blur2PCTarget() == m_Player && distance < WarningRange)
 			scene.incoming = Maths::Max(scene.incoming, Maths::Clamp(1.f - (distance - 8.f) / (WarningRange - 8.f), 0.02f, 1.f));
 	}
+	StrikeSounds(scene);
+	for (const Gun& gun : m_Guns)
+		if (scene.guns < FreedomModSound::Scene::Guns)
+		{
+			const Heard heard = Hear(Body(gun.vehicle).at, m_Eye, m_EyeRight, 14.f);
+			const FreedomModSound::Burst burst = { gun.vehicle, heard.left, heard.right, heard.cut };
+			scene.gun[scene.guns++] = burst;
+		}
 	FreedomModSound::Play(scene);
 #ifndef CFG_GOLD
 	if (getenv("BLUR_FREEDOM_TEST"))

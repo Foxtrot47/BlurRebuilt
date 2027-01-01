@@ -1,5 +1,8 @@
 #include "stdafx.h"
 
+#include <map>	// [Blur2PC]
+#include <mutex>
+#include <string>
 #include "ui/UIDefines.h"
 #include "ui/UiInterface.h"
 #include "ui/Graphics/Localisation/loc.h"
@@ -278,7 +281,32 @@ const WCHAR *C_TextStringID::String( )
 	return m_pString ? m_pString : L"";
 }
 
+// [Blur2PC] The game may change a text (GameLogic/FreedomMod/FreedomModNames.cpp). What it made of one is kept, by the
+// place of the original, which changes when the texts are loaded again.
+const WCHAR* (*g_Blur2PCText)(const char* name, const WCHAR* text, std::wstring& changed) = NULL;
+
 const WCHAR* C_TextStringID::C_Loc::FindText(XtU32 id)
+{
+	const WCHAR* text = Blur2PCFindOriginal(id);
+	if (!g_Blur2PCText || !text || !*text)
+		return text;
+	struct Kept { const WCHAR* from; std::wstring original, text; bool changed; };
+	static std::map<XtU32, Kept*> kept;
+	static std::mutex lock;
+	std::lock_guard<std::mutex> guard(lock);
+	Kept*& k = kept[id];
+	if (!k || k->from != text || k->original != text)
+	{
+		k = new Kept;	// the old one may still be on the screen
+		k->from = text;
+		k->original = text;
+		const WCHAR* now = g_Blur2PCText(FindName(id), text, k->text);
+		k->changed = now != text;
+	}
+	return k->changed ? k->text.c_str() : text;
+}
+
+const WCHAR* C_TextStringID::C_Loc::Blur2PCFindOriginal(XtU32 id)
 {
 #ifndef CFG_GOLD
 	#define MAX_IDS_STRING		(250)

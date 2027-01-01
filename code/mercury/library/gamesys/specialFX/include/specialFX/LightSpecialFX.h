@@ -14,6 +14,7 @@ namespace SpecialFX
 class C_LightSpecialFX : public C_BaseSpecialFXComponent
 {
 public:
+	virtual bool Blur2PCInWorld() const { return true; }	// [Blur2PC]
 	XtArray<C_HermiteKeyFrame>					m_EffectGraph;
 	XtF32										m_Time;
 	XtVec3										m_Offset;
