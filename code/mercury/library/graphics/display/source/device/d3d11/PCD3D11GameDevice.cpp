@@ -40,6 +40,10 @@ Debug::Float g_HDROutputWhite("Graphics.Render.HDR.Display.PaperWhiteNits", 0.0f
 LONG CALLBACK LogNativeException(EXCEPTION_POINTERS* info)
 {
     if (!g_ExceptionDevice || !info || !info->ExceptionRecord) return EXCEPTION_CONTINUE_SEARCH;
+    // [Blur2PC] Not for messages: OutputDebugString and thread names arrive here as exceptions too, from
+    // any thread, and a thread that waits for the context's lock here can be the one its owner waits for.
+    const DWORD code = info->ExceptionRecord->ExceptionCode;
+    if (code == DBG_PRINTEXCEPTION_C || code == DBG_PRINTEXCEPTION_WIDE_C || code == 0x406D1388) return EXCEPTION_CONTINUE_SEARCH;
     // [Blur1PCDX11] Report distinct failures; one repeating shader pair must
     // not consume the diagnostic budget before the race starts rendering.
     static std::vector<std::string> reported;
@@ -363,8 +367,15 @@ bool C_PCD3D11GameDevice::CreateD3D11()
         LOGERROR(g_Log, "Failed to disable DXGI Alt+Enter: 0x%08x\n", (unsigned)association);
     Blur2PCAutomation::LogF("DX11 device created debug=%u warp=%u feature=%x", (flags & D3D11_CREATE_DEVICE_DEBUG) != 0,
         driver == D3D_DRIVER_TYPE_WARP, static_cast<unsigned>(selected));
-    g_ExceptionDevice = m_pd3dDevice;
-    AddVectoredExceptionHandler(1, LogNativeException);
+    // [Blur2PC] Only where there is a message queue to read: not on Vulkan, nor without the debug layer. Screen
+    // recorders (OBS) write debug strings from inside Present, and the game hung there.
+    ID3D11InfoQueue* messages = nullptr;
+    if (SUCCEEDED(m_pd3dDevice->QueryInterface(IID_PPV_ARGS(&messages))) && messages)
+    {
+        messages->Release();
+        g_ExceptionDevice = m_pd3dDevice;
+        AddVectoredExceptionHandler(1, LogNativeException);
+    }
     if (flags & D3D11_CREATE_DEVICE_DEBUG)
     {
         // [Blur1PCDX11] Keep errors and corruption; warnings such as an unbound render
