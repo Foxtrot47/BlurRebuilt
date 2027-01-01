@@ -88,7 +88,7 @@ void C_FreedomMod::CallStrike(const int vehicle)
 	if (strike.target != -1)
 	{
 		m_Strikes.push_back(strike);
-		if (vehicle == m_Player)
+		if (ViewOf(vehicle))
 			FreedomModSound::Once(FreedomModSound::Shot_Inbound, 1.f, 1.f, 20000.f);
 	}
 #ifndef CFG_GOLD
@@ -256,7 +256,7 @@ void C_FreedomMod::UpdateStrikes(const float dt)
 					if (getenv("BLUR_FREEDOM_TEST"))
 						Blur2PCAutomation::LogF("Freedom Mod: %.2f airstrike of car %d hits car %d%s at %.0f m/s", Logic(0)->GetRLC()->GetRaceTime(), strike.firer, i, i == strike.target ? " (target)" : "", Length(V3(Car(i)->GetVelocity())));
 #endif
-					Explode(body.at, 2.2f, i == m_Player ? 0.f : 0.4f);	// the player has to see where to go
+					Explode(body.at, 2.2f, ViewOf(i) ? 0.f : 0.4f);	// the player has to see where to go
 					if (Hit(i, strike.firer, E_PICKUP_TYPE_SHOCK, E_PICKUP_HIT_TYPE_MAJOR, on - strike.way * 4.f, strike.id, true))
 						Knock(i, V3(0, 4.f, 0) + strike.way * 4.f + side * Random(-3.5f, 3.5f), body.Point(Random(-1.f, 1.f), 0.f, Random(-2.f, 2.f)), 0.22f);
 				}
@@ -279,7 +279,7 @@ void C_FreedomMod::UpdateStrikes(const float dt)
 					Explode(at + V3(0, 0.5f, 0), Random(1.9f, 2.7f), 0.3f);
 					if (strike.landed % (4 * StrikeBlast) < StrikeBlast)	// the recording has the small ones
 					{
-						const Heard heard = Hear(at, m_Eye, m_EyeRight, 28.f);
+						const Heard heard = Listen(at, 28.f);
 						FreedomModSound::Once(FreedomModSound::Shot_Boom, 0.8f * heard.left, 0.8f * heard.right, heard.cut);
 					}
 				}
@@ -311,10 +311,10 @@ void C_FreedomMod::StrikeSounds(FreedomModSound::Scene& scene) const
 		if (scene.strikes == FreedomModSound::Scene::Strikes)
 			break;
 		const V3 ground = strike.marked ? StrikePoint(strike, 0.5f) : Body(strike.target).at;
-		Heard heard = Hear(ground, m_Eye, m_EyeRight, 170.f);
+		Heard heard = Listen(ground, 170.f);
 		if (strike.marked)
 		{
-			const Heard plane = Hear(Plane(strike, strike.age).at, m_Eye, m_EyeRight, 170.f);
+			const Heard plane = Listen(Plane(strike, strike.age).at, 170.f);
 			if (plane.left + plane.right > heard.left + heard.right)
 				heard = plane;
 		}

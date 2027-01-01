@@ -618,9 +618,10 @@ void C_FreedomMod::RenderSolid(const Light& light)
 	C_RaceLogicLayer* layer = C_GameApp::GetInstance()->GetRaceBookLayer()->GetRaceLogicLayer();
 	if (!layer || layer->GetNumVehicles() != (int)m_Cars.size())
 		return;
-	m_Eye = V3(light.eye);
-	memcpy(m_ToClip, light.toClip, sizeof(m_ToClip));
-	m_EyeRight = Unit(V3(m_ToClip[0], m_ToClip[4], m_ToClip[8]));
+	View& view = m_Views[CurrentView()];
+	view.eye = V3(light.eye);
+	memcpy(view.toClip, light.toClip, sizeof(view.toClip));
+	view.right = Unit(V3(view.toClip[0], view.toClip[4], view.toClip[8]));
 	static Builder b;
 	b.out.clear();
 	b.eye = V3(light.eye); b.toSun = Unit(V3(light.toSun));
@@ -738,10 +739,11 @@ void C_FreedomMod::RenderSolid(const Light& light)
 // An EMP close by turns the whole picture blue for a moment.
 void C_FreedomMod::RenderFlash()
 {
+	const V3 eye = m_Views[CurrentView()].eye;
 	float blue = 0.f;
 	for (const Emp& emp : m_Emps)
 	{
-		const float left = 1.f - emp.age / EmpSeconds(), near_ = Clamp01(1.3f - Length(Body(emp.vehicle).at - m_Eye) / (2.2f * emp.radius));
+		const float left = 1.f - emp.age / EmpSeconds(), near_ = Clamp01(1.3f - Length(Body(emp.vehicle).at - eye) / (2.2f * emp.radius));
 		blue = Maths::Max(blue, left * left * near_ * (0.85f + 0.15f * sinf(m_Time * 47.f)));
 	}
 	if (!Active() || blue < 0.01f)
@@ -770,17 +772,18 @@ void C_FreedomMod::RenderFlash()
 void C_FreedomMod::RenderLock()
 {
 	RenderFlash();
-	if (!Active() || m_LockTarget < 0 || m_LockTarget >= (int)m_Cars.size())
+	const View& view = m_Views[CurrentView()];
+	if (!Active() || view.target < 0 || view.target >= (int)m_Cars.size())
 		return;
 	C_RaceLogicLayer* layer = C_GameApp::GetInstance()->GetRaceBookLayer()->GetRaceLogicLayer();
-	Actors::C_VehicleActor* car = layer && layer->GetNumVehicles() == (int)m_Cars.size() ? layer->GetLogicVehicleActor(m_LockTarget)->GetGraphicalActor(m_LockTarget) : NULL;
+	Actors::C_VehicleActor* car = layer && layer->GetNumVehicles() == (int)m_Cars.size() ? layer->GetLogicVehicleActor(view.target)->GetGraphicalActor(view.target) : NULL;
 	if (!car)
 		return;
 	const Display::C_Viewport viewport = Display::Device()->GetViewport();
 	const float width = (float)viewport.GetW(), height = (float)viewport.GetH();
 	const auto project = [&](const V3& p, float& x, float& y)	// to pixels from the middle
 	{
-		const float* m = m_ToClip;
+		const float* m = view.toClip;
 		const float w = p.x * m[3] + p.y * m[7] + p.z * m[11] + m[15];
 		if (w < 0.5f)
 			return false;
@@ -790,11 +793,12 @@ void C_FreedomMod::RenderLock()
 	};
 	const V3 size(car->GetExtents()), at = Pose(car).at;
 	float x, y, sideX, sideY;
-	if (!project(at, x, y) || !project(at + m_EyeRight * (1.15f * Maths::Max(size.x, size.y)), sideX, sideY))
+	if (!project(at, x, y) || !project(at + view.right * (1.15f * Maths::Max(size.x, size.y)), sideX, sideY))
 		return;
 
-	const float unit = height / 720.f;
-	const float lock = m_Lock >= 1.f ? 1.f : Clamp01(m_Lock - (1.f - WorldRender::Blur2PCInterpRenderAlpha()) * m_LockStep), open = powf(1.f - lock, 1.4f);
+	const int players = Framework::C_ApplicationBase::GetInstance()->GetSplitscreenViewCount();	// their parts are half as high, but the box must stay readable
+	const float unit = players > 2 ? height * 1.3f / 720.f : players > 1 ? height * 1.5f / 720.f : height / 720.f;
+	const float lock = view.lock >= 1.f ? 1.f : Clamp01(view.lock - (1.f - WorldRender::Blur2PCInterpRenderAlpha()) * view.step), open = powf(1.f - lock, 1.4f);
 	const bool locked = lock >= 1.f;
 	const float tight = Maths::Max(sideX - x, 15.f * unit), half = tight * (1.f + 1.5f * open) + 95.f * unit * open;
 	x = Maths::Clamp(x, half - width * 0.5f, width * 0.5f - half);
@@ -839,8 +843,8 @@ void C_FreedomMod::RenderLock()
 	const V3 white(0.75f, 0.92f, 1.f), red(1.f, 0.2f, 0.06f);
 	const V3 colour = locked ? red : white;
 	char range[16];
-	sprintf(range, "%dM", (int)Length(at - m_Eye));
-	const float shown = locked && m_LockAge < 0.6f && fmodf(m_LockAge * 9.f, 1.f) > 0.6f ? 0.35f : 1.f;	// flashes as it catches
+	sprintf(range, "%dM", (int)Length(at - view.eye));
+	const float shown = locked && view.age < 0.6f && fmodf(view.age * 9.f, 1.f) > 0.6f ? 0.35f : 1.f;	// flashes as it catches
 	for (int pass = 0; pass < 2; ++pass)	// a dark edge first, to read against the sky
 	{
 		const float thick = (locked ? 1.6f : 1.1f) * unit + (pass ? 0.f : 1.1f * unit), alpha = pass ? shown : 0.45f * shown;

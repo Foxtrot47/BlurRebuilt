@@ -15,6 +15,7 @@
 
 namespace Game
 {
+	namespace FreedomModCommon { struct Heard; }
 	class C_PickupBase;
 	namespace FreedomModSound { struct Scene; }
 
@@ -44,7 +45,7 @@ namespace Game
 		void	RenderEffects(const Maths::HVec3& eye);		// smoke, fire, beams and arcs over it
 		void	RenderFlash();
 		void	RenderLock();								// the box around the missile's target, over the finished picture
-		bool	Locking() const { return Active() && m_LockTarget != -1; }
+		bool	Locking(const int vehicle) const { const View* view = Active() ? ViewOf(vehicle) : NULL; return view && view->target != -1; }
 
 		// Whether a car may use a power-up now; a missile needs a lock.
 		bool	CanFire(const int vehicle, const E_PICKUP_TYPE type, const bool backwards);
@@ -106,11 +107,12 @@ namespace Game
 		struct Flight { V3 at, speed, nose, side; float age, off; bool lit; };	// off: degrees of the target off the view at launch
 
 		void	Test();
+		struct View;
 		void	Seek(const float dt);
 		void	Sounds(const float dt);
 		float	OffView(const int vehicle, const int other, const float range) const;
 		bool	Sees(const int vehicle, const int other) const;
-		bool	InView(const int other) const;		// of the player, if only a corner of it
+		bool	InView(const View& view, const int other) const;		// of that player, if only a corner of it
 		int		Acquire(const int vehicle) const;
 		void	PrepareLaunch(const int vehicle);
 		void	UpdateMissiles(const float dt);
@@ -142,11 +144,23 @@ namespace Game
 		void	Spark(const V3& at, const V3& speed, const V3& colour, const float size, const float life);
 		float	Random(const float from, const float to);
 
-		V3							m_Eye, m_EyeRight;	// where the last picture was seen from
-		float						m_ToClip[16];		// and how: row vector * matrix
-		int							m_Player, m_LockTarget;
-		float						m_LockStep, m_Denied;	// growth of the lock a tick; seconds left to say no
-		float						m_Lock, m_LockAge, m_LockLost;	// 0 to 1; seconds locked; seconds out of sight
+		struct View		// a player's part of the screen, and what their missile is locked on to
+		{
+			int		vehicle;			// -1: nobody's
+			V3		eye, right;			// where its last picture was seen from
+			float	toClip[16];			// and how: row vector * matrix
+			int		target;
+			float	step, denied;		// growth of the lock a tick; seconds left to say no
+			float	lock, age, lost;	// 0 to 1; seconds locked; seconds out of sight
+			void	Unlock() { lock = age = lost = 0.f; }
+		};
+		enum { Views = 4 };
+		View						m_Views[Views];
+		static int	CurrentView();		// the one being drawn
+		const View*	ViewOf(const int vehicle) const;	// NULL for computer drivers
+		View*		ViewOf(const int vehicle) { return const_cast<View*>(static_cast<const C_FreedomMod*>(this)->ViewOf(vehicle)); }
+		void		Seek(View& view, const float dt);
+		FreedomModCommon::Heard	Listen(const V3& at, const float near_, int* by = NULL) const;	// by the player who hears it best
 		std::map<U32, Flight>		m_Flights;
 		std::vector<Particle>		m_Particles;
 		std::vector<Beam>			m_Beams;

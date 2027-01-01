@@ -48,7 +48,43 @@ namespace
 
 C_FreedomMod& C_FreedomMod::Instance() { static C_FreedomMod instance; return instance; }
 
-C_FreedomMod::C_FreedomMod() : m_ToClip(), m_Player(-1), m_LockTarget(-1), m_LockStep(0.f), m_Denied(0.f), m_Lock(0.f), m_LockAge(0.f), m_LockLost(0.f), m_Time(0.f), m_Seed(1) {}
+C_FreedomMod::C_FreedomMod() : m_Views(), m_Time(0.f), m_Seed(1)
+{
+	for (View& view : m_Views)
+		view.vehicle = view.target = -1;
+}
+
+int C_FreedomMod::CurrentView() { return Maths::Clamp((int)Framework::C_ApplicationBase::GetInstance()->GetCurrentSplitscreenView(), 0, (int)Views - 1); }
+
+const C_FreedomMod::View* C_FreedomMod::ViewOf(const int vehicle) const
+{
+	for (const View& view : m_Views)
+		if (view.vehicle == vehicle && vehicle != -1)
+			return &view;
+	return NULL;
+}
+
+Heard C_FreedomMod::Listen(const V3& at, const float near_, int* by) const
+{
+	Heard best = { 0.f, 0.f, 600.f };
+	int listeners = 0;
+	for (int i = 0; i < Views; ++i)
+	{
+		const View& view = m_Views[i];
+		if (view.vehicle == -1)
+			continue;
+		++listeners;
+		const Heard heard = Hear(at, view.eye, view.right, near_);
+		if (heard.left * heard.left + heard.right * heard.right <= best.left * best.left + best.right * best.right)
+			continue;
+		best = heard;
+		if (by)
+			*by = i;
+	}
+	if (listeners > 1)	// one pair of speakers for all of them: what is on the left of one is not for the others
+		best.left = best.right = sqrtf(0.5f * (best.left * best.left + best.right * best.right));
+	return best;
+}
 
 bool C_FreedomMod::Active()
 {
@@ -62,7 +98,7 @@ void C_FreedomMod::Clear()
 {
 	m_Particles.clear(); m_Beams.clear(); m_Rings.clear(); m_Emps.clear(); m_Bolts.clear(); m_Guns.clear(); m_Tracers.clear(); m_OnTrack.clear(); m_Rails.clear(); m_Strikes.clear();
 	FreedomModSound::Silence();
-	m_Lock = m_LockAge = m_LockLost = 0.f; m_LockTarget = m_Player = -1;
+	for (View& view : m_Views) { view.Unlock(); view.target = view.vehicle = -1; }
 	m_Flights.clear();
 	m_Time = 0.f; m_Tracked.clear(); m_Cars.clear(); m_AlreadyHit.clear(); m_Hidden.clear(); m_Screen.clear(); m_Knocked.clear();
 }
@@ -399,7 +435,7 @@ bool C_FreedomMod::Fire(const int vehicle, const E_PICKUP_TYPE type, const bool 
 	{
 		Rail rail = { vehicle, backwards, RailCharge(), false };
 		m_Rails.push_back(rail);
-		const Heard heard = Hear(Body(vehicle).at, m_Eye, m_EyeRight, 14.f);
+		const Heard heard = Listen(Body(vehicle).at, 14.f);
 		FreedomModSound::Once(FreedomModSound::Shot_RailCharge, heard.left, heard.right, heard.cut);
 		return true;
 	}
@@ -497,7 +533,7 @@ void C_FreedomMod::Shoot(const Rail& rail)
 		Smoke(end, V3(Random(-2, 2), Random(1, 3), Random(-2, 2)), 0.35f, 0.3f, 1.5f, Random(0.8f, 1.6f), 0.35f);
 	for (float d = 3.f; d < Maths::Min(reach, 400.f); d += 4.f)	// what the shot leaves in the air
 		Smoke(muzzle + direction * d, V3(Random(-0.3f, 0.3f), 0.3f, Random(-0.3f, 0.3f)), 0.8f, 0.1f, 0.55f, Random(1.1f, 2.f), 0.14f);
-	const Heard heard = Hear(muzzle, m_Eye, m_EyeRight, 45.f);
+	const Heard heard = Listen(muzzle, 45.f);
 	FreedomModSound::Once(FreedomModSound::Shot_RailFire, heard.left, heard.right, heard.cut);
 }
 
@@ -815,7 +851,7 @@ void C_FreedomMod::Update(const float dt)
 		{
 			m_Flights.erase(id);
 			Explode(t.now.at, 1.8f);
-			const Heard boom = Hear(t.now.at, m_Eye, m_EyeRight, 30.f);
+			const Heard boom = Listen(t.now.at, 30.f);
 			FreedomModSound::Once(FreedomModSound::Shot_Hit, boom.left, boom.right, boom.cut);
 			Blast(t.now.at, MissileInner, MissileOuter, t.firer, t.type, id);
 		}

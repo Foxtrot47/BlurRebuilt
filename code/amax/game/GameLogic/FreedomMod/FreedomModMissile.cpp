@@ -64,8 +64,9 @@ float C_FreedomMod::OffView(const int vehicle, const int other, const float rang
 	if (other == vehicle || other < 0 || other >= Layer()->GetNumVehicles() || !CanBeHit(other) || VehiclesAreTeammates((S8)vehicle, (S8)other))
 		return 999.f;
 	const Frame me = Body(vehicle);
-	const V3 way = Body(other).at - me.at, view(m_ToClip[3], 0.f, m_ToClip[11]);
-	const V3 ahead = vehicle == m_Player && Length(view) > 0.1f ? Unit(view) : me.z;
+	const View* view = ViewOf(vehicle);
+	const V3 way = Body(other).at - me.at, look = view ? V3(view->toClip[3], 0.f, view->toClip[11]) : V3();
+	const V3 ahead = Length(look) > 0.1f ? Unit(look) : me.z;
 	const float distance = Length(way);
 	return distance < 6.f || distance > range ? 999.f : acosf(Maths::Clamp(Dot(way, ahead) / distance, -1.f, 1.f)) * 180.f / Pi;
 }
@@ -77,7 +78,7 @@ bool C_FreedomMod::Sees(const int vehicle, const int other) const
 	return WorldDistance(from, Unit(way), distance) > distance - 4.f;
 }
 
-bool C_FreedomMod::InView(const int other) const
+bool C_FreedomMod::InView(const View& view, const int other) const
 {
 	const Frame body = Body(other);
 	const V3 size(Car(other)->GetExtents());
@@ -85,12 +86,12 @@ bool C_FreedomMod::InView(const int other) const
 	{
 		const float s = k == 1 || k == 3 ? -0.9f : 0.9f, e = k == 1 || k == 2 ? -0.9f : 0.9f;
 		const V3 p = k == 0 ? body.at : k < 5 ? body.Point(s * size.x, 0.7f * size.y, e * size.z) : body.Point(0, k == 5 ? 0.95f * size.y : 0.f, k == 5 ? 0.f : 0.9f * size.z);
-		const float* m = m_ToClip;
+		const float* m = view.toClip;
 		const float w = p.x * m[3] + p.y * m[7] + p.z * m[11] + m[15];
 		if (w < 0.5f || fabsf(p.x * m[0] + p.y * m[4] + p.z * m[8] + m[12]) > w || fabsf(p.x * m[1] + p.y * m[5] + p.z * m[9] + m[13]) > w)
 			continue;
-		const float distance = Length(p - m_Eye);
-		if (WorldDistance(m_Eye, Unit(p - m_Eye), distance) > distance - 0.5f)
+		const float distance = Length(p - view.eye);
+		if (WorldDistance(view.eye, Unit(p - view.eye), distance) > distance - 0.5f)
 			return true;
 	}
 	return false;
@@ -103,12 +104,12 @@ int C_FreedomMod::Acquire(const int vehicle) const
 	float bestScore = 1e9f;
 	for (int i = 0; i < Layer()->GetNumVehicles(); ++i)
 	{
-		const bool player = vehicle == m_Player;
+		const View* player = ViewOf(vehicle);
 		const float off = OffView(vehicle, i, player ? 1e5f : SeekerRange);
 		if (off > (player ? 180.f : AcquireCone))
 			continue;
 		const float score = off + 0.12f * Length(Body(i).at - Body(vehicle).at);
-		if (score < bestScore && (player ? InView(i) : Sees(vehicle, i)))
+		if (score < bestScore && (player ? InView(*player, i) : Sees(vehicle, i)))
 		{
 			best = i;
 			bestScore = score;
@@ -137,13 +138,13 @@ bool C_FreedomMod::CanFire(const int vehicle, const E_PICKUP_TYPE type, const bo
 	m_Cars.resize(Layer()->GetNumVehicles());
 	CarState& car = m_Cars[vehicle];
 	bool ready = !car.launching && car.launched > IgniteAfter;
-	if (Car(vehicle)->IsFocusVehicle() && vehicle == m_Player)
+	if (View* view = ViewOf(vehicle))
 	{
-		ready = ready && m_LockTarget != -1 && m_Lock >= 1.f;
+		ready = ready && view->target != -1 && view->lock >= 1.f;
 		if (ready)		// else one on its way out would lose its own
-			car.target = m_LockTarget;
+			car.target = view->target;
 		else
-			m_Denied = 0.7f;
+			view->denied = 0.7f;
 	}
 	else if (ready)
 		ready = (car.target = Acquire(vehicle)) != -1;
@@ -163,8 +164,8 @@ void C_FreedomMod::PrepareLaunch(const int vehicle)
 	if (getenv("BLUR_FREEDOM_TEST"))
 		Blur2PCAutomation::LogF("Freedom Mod: %.2f car %d launches at %d, %.0f m away", Logic(0)->GetRLC()->GetRaceTime(), vehicle, m_Cars[vehicle].target, Length(way));
 #endif
-	m_Lock = vehicle == m_Player ? 0.f : m_Lock;	// the next one needs a lock of its own
-	m_LockAge = vehicle == m_Player ? 0.f : m_LockAge;
+	if (View* view = ViewOf(vehicle))	// the next one needs a lock of its own
+		view->lock = view->age = 0.f;
 }
 
 float C_FreedomMod::Deck(const int vehicle)	// height of the car's tail over the middle of its body
@@ -257,7 +258,7 @@ void C_FreedomMod::UpdateMissiles(const float dt)
 		// the gas that throws it out
 		for (int k = 0; k < 14; ++k)
 			Smoke(cradle.Point(0, 0, -0.5f), V3(Car(i)->GetVelocity()) * 0.95f - cradle.z * Random(1, 6) + V3(Random(-3, 3), Random(0.5f, 4), Random(-3, 3)), 0.8f, 0.08f, 0.45f, Random(0.3f, 0.6f), 0.25f);
-		const Heard heard = Hear(cradle.at, m_Eye, m_EyeRight, 14.f);
+		const Heard heard = Listen(cradle.at, 14.f);
 		FreedomModSound::Once(FreedomModSound::Shot_Gas, heard.left, heard.right, heard.cut);
 	}
 	if (m_Tracked.empty() && m_Flights.size() > 32)	// none in the air: forget what never flew
@@ -408,48 +409,57 @@ bool C_FreedomMod::Fly(const U32 id, const int firer, const int target, const fl
 	return hit == -1 && !over;
 }
 
-// ------------------------------------------------------------------ the player's seeker, and what is heard
+// ------------------------------------------------------------------ the players' seekers, and what is heard
 
 void C_FreedomMod::Seek(const float dt)
 {
-	m_Denied = Maths::Max(0.f, m_Denied - dt);
-	m_LockStep = 0.f;
-	m_Player = -1;
-	for (int i = 0; i < Layer()->GetNumVehicles() && m_Player == -1; ++i)
-		if (Car(i)->IsFocusVehicle())
-			m_Player = i;
-	// only with a missile selected, and not while one is on its way out
-	if (m_Player == -1 || !Selected(m_Player) || !CanBeHit(m_Player) || m_Cars[m_Player].jam > 0.f || m_Cars[m_Player].launching || m_Cars[m_Player].launched < IgniteAfter)
+	const auto core = Logic(0)->GetRLC();
+	const int views = Maths::Min((int)Framework::C_ApplicationBase::GetInstance()->GetSplitscreenViewCount(), (int)Views);
+	for (int i = 0; i < Views; ++i)
 	{
-		m_LockTarget = -1;
-		m_Lock = m_LockAge = m_LockLost = 0.f;
+		const int vehicle = i < views ? core->GetViewportFocusVehicleIndex((U8)i) : -1;
+		m_Views[i].vehicle = vehicle >= 0 && vehicle < Layer()->GetNumVehicles() && Car(vehicle)->IsFocusVehicle() ? vehicle : -1;
+		Seek(m_Views[i], dt);
+	}
+}
+
+void C_FreedomMod::Seek(View& view, const float dt)
+{
+	view.denied = Maths::Max(0.f, view.denied - dt);
+	view.step = 0.f;
+	const int me = view.vehicle;
+	// only with a missile selected, and not while one is on its way out
+	if (me == -1 || !Selected(me) || !CanBeHit(me) || m_Cars[me].jam > 0.f || m_Cars[me].launching || m_Cars[me].launched < IgniteAfter)
+	{
+		view.target = -1;
+		view.Unlock();
 		return;
 	}
 	// one car at a time: it is kept until it gets away, whoever else drives by
-	if (m_LockTarget != -1)
+	if (view.target != -1)
 	{
-		if (!CanBeHit(m_LockTarget))
-			m_LockLost = HoldSeconds;
-		else if (!InView(m_LockTarget))
-			m_LockLost += dt;
+		if (!CanBeHit(view.target))
+			view.lost = HoldSeconds;
+		else if (!InView(view, view.target))
+			view.lost += dt;
 		else
-			m_LockLost = 0.f;
-		if (m_LockLost >= HoldSeconds)
-			m_LockTarget = -1;
+			view.lost = 0.f;
+		if (view.lost >= HoldSeconds)
+			view.target = -1;
 	}
-	if (m_LockTarget == -1)
+	if (view.target == -1)
 	{
-		m_LockTarget = Acquire(m_Player);
-		m_Lock = m_LockAge = m_LockLost = 0.f;
+		view.target = Acquire(me);
+		view.Unlock();
 	}
-	if (m_LockTarget != -1)
+	if (view.target != -1)
 	{
-		m_LockStep = m_Lock < 1.f ? dt / SeekerSeconds : 0.f;
-		m_Lock = Maths::Min(1.f, m_Lock + m_LockStep);
-		if (m_Lock >= 1.f)
-			m_LockAge += dt;
+		view.step = view.lock < 1.f ? dt / SeekerSeconds : 0.f;
+		view.lock = Maths::Min(1.f, view.lock + view.step);
+		if (view.lock >= 1.f)
+			view.age += dt;
 	}
-	Logic(m_Player)->GetPickupInfo().mCurrentTargetIdx = m_LockTarget;
+	Logic(me)->GetPickupInfo().mCurrentTargetIdx = view.target;
 }
 
 void C_FreedomMod::Sounds(const float dt)
@@ -457,13 +467,21 @@ void C_FreedomMod::Sounds(const float dt)
 	FreedomModSound::Scene scene = FreedomModSound::Scene();
 	const float setting = C_GameApp::GetInstance()->GetGameAudioLayer()->Blur2PCSFXVolume() / 9.f;
 	scene.volume = setting * setting;
-	if (m_Player == -1)
+	bool players = false;
+	for (const View& view : m_Views)
+	{
+		if (view.vehicle == -1)
+			continue;
+		players = true;
+		scene.denied = scene.denied || view.denied > 0.45f;
+		if (view.target == -1 || (scene.seeking && view.lock + view.age <= scene.lock + scene.lockAge))	// one tone for all: of who is furthest
+			continue;
+		scene.seeking = true;
+		scene.lock = view.lock;
+		scene.lockAge = view.age;
+	}
+	if (!players)
 		return;
-	const V3 me = Body(m_Player).at, carried(Car(m_Player)->GetVelocity());
-	scene.seeking = m_LockTarget != -1;
-	scene.lock = m_Lock;
-	scene.lockAge = m_LockAge;
-	scene.denied = m_Denied > 0.45f;
 
 	ActivePickupList& list = C_PickupsManager::Instance().GetActivePickupList();
 	for (ActivePickupList::Iterator it = list.Begin(); it != list.End(); it++)
@@ -476,8 +494,9 @@ void C_FreedomMod::Sounds(const float dt)
 		const V3 speed = (t.now.at - t.before.at) * (1.f / dt);
 		if (Lit(found->first) && scene.motors < FreedomModSound::Scene::Motors)
 		{
-			const Heard heard = Hear(t.now.at, m_Eye, m_EyeRight, 13.f);
-			const float leaving = Dot(Unit(t.now.at - m_Eye), speed - carried);
+			int by = 0;
+			const Heard heard = Listen(t.now.at, 13.f, &by);
+			const float leaving = Dot(Unit(t.now.at - m_Views[by].eye), speed - V3(Car(m_Views[by].vehicle)->GetVelocity()));
 			FreedomModSound::Motor& motor = scene.motor[scene.motors++];
 			motor.id = found->first;
 			motor.left = heard.left;
@@ -485,15 +504,16 @@ void C_FreedomMod::Sounds(const float dt)
 			motor.cut = heard.cut;
 			motor.pitch = Maths::Clamp(343.f / Maths::Max(343.f + leaving, 100.f), 0.6f, 1.7f);
 		}
-		const float distance = Length(me - t.now.at);
-		if (t.firer != m_Player && pickup->GetClassType() == E_PickupClass_ShuntProjectile && ((C_PickupProjectile*)pickup)->Blur2PCTarget() == m_Player && distance < WarningRange)
+		const View* victim = pickup->GetClassType() == E_PickupClass_ShuntProjectile ? ViewOf(((C_PickupProjectile*)pickup)->Blur2PCTarget()) : NULL;
+		const float distance = victim ? Length(Body(victim->vehicle).at - t.now.at) : WarningRange;
+		if (victim && t.firer != victim->vehicle && distance < WarningRange)
 			scene.incoming = Maths::Max(scene.incoming, Maths::Clamp(1.f - (distance - 8.f) / (WarningRange - 8.f), 0.02f, 1.f));
 	}
 	StrikeSounds(scene);
 	for (const Gun& gun : m_Guns)
 		if (scene.guns < FreedomModSound::Scene::Guns)
 		{
-			const Heard heard = Hear(Body(gun.vehicle).at, m_Eye, m_EyeRight, 14.f);
+			const Heard heard = Listen(Body(gun.vehicle).at, 14.f);
 			const FreedomModSound::Burst burst = { gun.vehicle, heard.left, heard.right, heard.cut };
 			scene.gun[scene.guns++] = burst;
 		}
@@ -502,9 +522,9 @@ void C_FreedomMod::Sounds(const float dt)
 	if (getenv("BLUR_FREEDOM_TEST"))
 	{
 		static int state = -1;
-		const int now = (scene.seeking ? scene.lock >= 1.f ? 2 : 1 : 0) + (scene.incoming > 0.f ? 10 : 0) + (scene.denied ? 20 : 0) + 100 * scene.motors + 10000 * (m_LockTarget + 1);
+		const int now = (scene.seeking ? scene.lock >= 1.f ? 2 : 1 : 0) + (scene.incoming > 0.f ? 10 : 0) + (scene.denied ? 20 : 0) + 100 * scene.motors + 10000 * (m_Views[0].target + 1) + 1000000 * (m_Views[1].target + 1);
 		if (now != state)
-			Blur2PCAutomation::LogF("Freedom Mod: %.2f sound: seeker %s at %d, incoming %.2f, motors %d%s", Logic(0)->GetRLC()->GetRaceTime(), scene.seeking ? scene.lock >= 1.f ? "steady" : "beeping" : "off", m_LockTarget, scene.incoming, scene.motors, scene.denied ? ", refused" : "");
+			Blur2PCAutomation::LogF("Freedom Mod: %.2f sound: seeker %s at %d/%d, incoming %.2f, motors %d%s", Logic(0)->GetRLC()->GetRaceTime(), scene.seeking ? scene.lock >= 1.f ? "steady" : "beeping" : "off", m_Views[0].target, m_Views[1].target, scene.incoming, scene.motors, scene.denied ? ", refused" : "");
 		state = now;
 	}
 #endif

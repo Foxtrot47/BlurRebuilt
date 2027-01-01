@@ -154,7 +154,7 @@ bool UITargeting::MessageHandler( const Messaging::C_MessageBase* pMessage )
 			S32 sVehicleIndex = GetPlayerVehicleIndex( m_sLocalPlayerIndex );
 
 			if ( pMsg->m_sPlayerVehicleIndex == sVehicleIndex && pMsg->m_sVehicleIndex == m_sVehicleIndexOverride
-				&& !Game::C_FreedomMod::Instance().Locking() )	// [Blur2PC] the missile has its own box
+				&& !Game::C_FreedomMod::Instance().Locking( sVehicleIndex ) )	// [Blur2PC] the missile has its own box
 				m_bPlayerInRangeLocked = true;
 
 		#if 0
